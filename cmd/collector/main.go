@@ -3,10 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -155,12 +159,13 @@ func main() {
 	}
 	go probeCollector.RunLoop(ctx, 15*time.Second)
 
-	// HTTP server for healthchecks and east-west control APIs
+	// HTTP server for healthchecks, process metrics, and east-west control APIs
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("OK"))
 	})
+	mux.HandleFunc("/metrics", serveProcessMetrics)
 	mux.HandleFunc("/api/v1/speedtest/trigger", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -207,4 +212,46 @@ func main() {
 	}
 
 	log.Println("Backend stopped cleanly.")
+}
+
+func serveProcessMetrics(w http.ResponseWriter, _ *http.Request) {
+	var rssBytes float64
+	if raw, err := os.ReadFile("/proc/self/statm"); err == nil {
+		fields := strings.Fields(string(raw))
+		if len(fields) >= 2 {
+			if pages, err := strconv.ParseFloat(fields[1], 64); err == nil {
+				rssBytes = pages * float64(os.Getpagesize())
+			}
+		}
+	}
+	if rssBytes == 0 {
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		rssBytes = float64(ms.Sys)
+	}
+
+	var cpuSeconds float64
+	if raw, err := os.ReadFile("/proc/self/stat"); err == nil {
+		s := string(raw)
+		if idx := strings.LastIndex(s, ")"); idx != -1 && idx+2 < len(s) {
+			fields := strings.Fields(s[idx+2:])
+			// utime is field 14 overall (index 11 after ')'), stime is field 15 (index 12)
+			if len(fields) > 12 {
+				utime, _ := strconv.ParseFloat(fields[11], 64)
+				stime, _ := strconv.ParseFloat(fields[12], 64)
+				cpuSeconds = (utime + stime) / 100.0
+			}
+		}
+	}
+
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	fmt.Fprintf(w, "# HELP process_resident_memory_bytes Resident memory size in bytes.\n")
+	fmt.Fprintf(w, "# TYPE process_resident_memory_bytes gauge\n")
+	fmt.Fprintf(w, "process_resident_memory_bytes %.0f\n", rssBytes)
+	fmt.Fprintf(w, "# HELP process_cpu_seconds_total Total user and system CPU time spent in seconds.\n")
+	fmt.Fprintf(w, "# TYPE process_cpu_seconds_total counter\n")
+	fmt.Fprintf(w, "process_cpu_seconds_total %.6f\n", cpuSeconds)
+	fmt.Fprintf(w, "# HELP go_goroutines Number of goroutines that currently exist.\n")
+	fmt.Fprintf(w, "# TYPE go_goroutines gauge\n")
+	fmt.Fprintf(w, "go_goroutines %d\n", runtime.NumGoroutine())
 }

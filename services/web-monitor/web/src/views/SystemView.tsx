@@ -228,39 +228,75 @@ export const SystemView: React.FC<SystemViewProps> = ({ overview }) => {
         />
       </div>
 
-      {/* Scraped Services */}
+      {/* Scraped Services grouped by role */}
       <Card>
         <SectionHeader
           icon={<Server className="h-4 w-4" />}
           title={`Services (${storage?.services.filter((s) => s.up).length ?? 0}/${storage?.services.length ?? 0})`}
         />
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {(storage?.services ?? []).map((svc) => (
-            <div
-              key={`${svc.job}-${svc.instance}`}
-              className="flex items-center justify-between rounded-xl border border-slate-800/70 bg-slate-950/50 px-3 py-2"
-            >
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 text-xs font-semibold text-slate-100">
-                  <span
-                    className={`h-2 w-2 shrink-0 rounded-full ${
-                      svc.up ? "bg-emerald-400" : "bg-rose-500"
-                    }`}
-                  />
-                  <span className="truncate">{svc.job}</span>
+        <div className="space-y-4">
+          {(() => {
+            const list = storage?.services ?? [];
+            const groups: { category: string; items: typeof list }[] = [];
+            for (const svc of list) {
+              const cat = svc.category || "Services";
+              let g = groups.find((x) => x.category === cat);
+              if (!g) {
+                g = { category: cat, items: [] };
+                groups.push(g);
+              }
+              g.items.push(svc);
+            }
+            return groups.map((group) => (
+              <div key={group.category}>
+                <div className="mb-2 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                  {group.category}
                 </div>
-                <div className="truncate text-[11px] text-slate-500">{svc.instance}</div>
-              </div>
-              <div className="shrink-0 text-right text-[11px] tabular-nums">
-                <div className="font-medium text-slate-200">
-                  {svc.memoryBytes > 0 ? fmtBytes(svc.memoryBytes) : svc.up ? "UP" : "DOWN"}
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {group.items.map((svc) => (
+                    <div
+                      key={`${svc.job}-${svc.instance}`}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-800/70 bg-slate-950/50 px-3 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-slate-100">
+                          <span
+                            className={`h-2 w-2 shrink-0 rounded-full ${
+                              svc.up ? "bg-emerald-400" : "bg-rose-500"
+                            }`}
+                          />
+                          <span className="truncate">{svc.displayName || svc.job}</span>
+                        </div>
+                        <div className="mt-0.5 truncate text-[11px] text-slate-400">
+                          {svc.description
+                            ? `${svc.description} · ${svc.instance}`
+                            : svc.instance}
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right text-[11px] tabular-nums">
+                        <div
+                          className={`font-medium ${
+                            svc.up ? "text-slate-200" : "text-rose-400"
+                          }`}
+                        >
+                          {svc.memoryBytes > 0
+                            ? fmtBytes(svc.memoryBytes)
+                            : svc.up
+                              ? "UP"
+                              : "DOWN"}
+                        </div>
+                        {svc.cpuCores > 0 && (
+                          <div className="text-slate-500">
+                            {(svc.cpuCores * 100).toFixed(1)}% cpu
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
-                {svc.cpuCores > 0 && (
-                  <div className="text-slate-500">{(svc.cpuCores * 100).toFixed(1)}% cpu</div>
-                )}
               </div>
-            </div>
-          ))}
+            ));
+          })()}
         </div>
       </Card>
 

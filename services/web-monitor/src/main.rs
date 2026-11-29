@@ -80,6 +80,41 @@ async fn healthz() -> &'static str {
     "OK"
 }
 
+async fn metrics() -> Response {
+    let rss_bytes: u64 = std::fs::read_to_string("/proc/self/statm")
+        .ok()
+        .and_then(|s| s.split_whitespace().nth(1).and_then(|v| v.parse::<u64>().ok()))
+        .map(|pages| pages * 4096)
+        .unwrap_or(0);
+
+    let cpu_seconds: f64 = std::fs::read_to_string("/proc/self/stat")
+        .ok()
+        .and_then(|s| {
+            let after = s.rsplit_once(')')?.1;
+            let mut it = after.split_whitespace();
+            let utime: f64 = it.nth(11)?.parse().ok()?;
+            let stime: f64 = it.next()?.parse().ok()?;
+            Some((utime + stime) / 100.0)
+        })
+        .unwrap_or(0.0);
+
+    let body = format!(
+        "# HELP process_resident_memory_bytes Resident memory size in bytes.\n\
+         # TYPE process_resident_memory_bytes gauge\n\
+         process_resident_memory_bytes {rss_bytes}\n\
+         # HELP process_cpu_seconds_total Total user and system CPU time spent in seconds.\n\
+         # TYPE process_cpu_seconds_total counter\n\
+         process_cpu_seconds_total {cpu_seconds:.6}\n"
+    );
+
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")],
+        body,
+    )
+        .into_response()
+}
+
 async fn serve_index(State(state): State<AppState>) -> Response {
     (
         StatusCode::OK,
@@ -140,6 +175,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/healthz", get(healthz))
+        .route("/metrics", get(metrics))
         .route("/", get(serve_index))
         .route("/index.html", get(serve_index))
         .route(

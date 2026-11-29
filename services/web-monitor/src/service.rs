@@ -560,10 +560,11 @@ impl MonitoringServiceImpl {
                 .query_scalar("sum(rate(prometheus_tsdb_head_samples_appended_total[1m]))"),
         );
 
-        let (up_res, rss_res, otel_rss, cpu_res, deco_upnp, deco_web, att_ok, st_ok) = tokio::join!(
+        let (up_res, rss_res, otel_rss, otel_cpu, cpu_res, deco_upnp, deco_web, att_ok, st_ok) = tokio::join!(
             self.thanos.query_instant("up"),
             self.thanos.query_instant("process_resident_memory_bytes"),
             self.thanos.query_scalar("otelcol_process_memory_rss"),
+            self.thanos.query_scalar("rate(otelcol_process_cpu_seconds[1m])"),
             self.thanos.query_instant("rate(process_cpu_seconds_total[1m])"),
             self.thanos.query_scalar("deco_scrape_success"),
             self.thanos.query_scalar("deco_web_scrape_success"),
@@ -592,28 +593,71 @@ impl MonitoringServiceImpl {
             );
         }
 
-        let mut services: Vec<ServiceTarget> = up_res
-            .unwrap_or_default()
-            .into_iter()
-            .map(|s| {
-                let job = s.metric.get("job").cloned().unwrap_or_default();
-                let inst = s.metric.get("instance").cloned().unwrap_or_default();
-                let mem = if job == "otel-collector" {
-                    otel_rss
-                } else {
-                    rss_map.get(&(job.clone(), inst.clone())).copied().unwrap_or(0.0)
-                };
-                let cpu = cpu_map.get(&(job.clone(), inst.clone())).copied().unwrap_or(0.0);
+        let mut minio_seen = false;
+        let mut minio_all_up = true;
+        let mut raw_services: Vec<(u8, ServiceTarget)> = Vec::new();
+
+        for s in up_res.unwrap_or_default() {
+            let job = s.metric.get("job").cloned().unwrap_or_default();
+            let inst = s.metric.get("instance").cloned().unwrap_or_default();
+            let is_up = s.value >= 0.5;
+
+            // Consolidate minio-cluster, minio-node, and minio-bucket scrapes into one MinIO service.
+            if job.starts_with("minio-") {
+                minio_seen = true;
+                if !is_up {
+                    minio_all_up = false;
+                }
+                continue;
+            }
+
+            let mem = if job == "otel-collector" {
+                otel_rss
+            } else {
+                rss_map.get(&(job.clone(), inst.clone())).copied().unwrap_or(0.0)
+            };
+            let cpu = if job == "otel-collector" {
+                otel_cpu
+            } else {
+                cpu_map.get(&(job.clone(), inst.clone())).copied().unwrap_or(0.0)
+            };
+
+            let (order, display_name, category, description, clean_inst) =
+                describe_service(&job, &inst);
+
+            raw_services.push((
+                order,
                 ServiceTarget {
                     job,
-                    instance: inst,
-                    up: s.value >= 0.5,
+                    instance: clean_inst,
+                    up: is_up,
                     memory_bytes: mem,
                     cpu_cores: cpu,
-                }
-            })
-            .collect();
-        services.sort_by(|a, b| a.job.cmp(&b.job).then_with(|| a.instance.cmp(&b.instance)));
+                    display_name,
+                    category,
+                    description,
+                },
+            ));
+        }
+
+        if minio_seen {
+            raw_services.push((
+                90,
+                ServiceTarget {
+                    job: "minio".to_string(),
+                    instance: "joshuatree:9000".to_string(),
+                    up: minio_all_up,
+                    memory_bytes: 0.0,
+                    cpu_cores: 0.0,
+                    display_name: "MinIO".to_string(),
+                    category: "Host & Storage".to_string(),
+                    description: "S3 object storage on LaCie".to_string(),
+                },
+            ));
+        }
+
+        raw_services.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.display_name.cmp(&b.1.display_name)));
+        let services: Vec<ServiceTarget> = raw_services.into_iter().map(|(_, s)| s).collect();
 
         let collectors = vec![
             CollectorStatus {
@@ -1039,6 +1083,103 @@ impl MonitoringServiceImpl {
     }
 }
 
+fn describe_service(job: &str, instance: &str) -> (u8, String, String, String, String) {
+    match job {
+        "web-monitor" => (
+            10,
+            "Web Monitor".to_string(),
+            "Applications".to_string(),
+            "Rust ConnectRPC + React UI".to_string(),
+            instance.to_string(),
+        ),
+        "collector" => (
+            11,
+            "Metrics Collector".to_string(),
+            "Applications".to_string(),
+            "AT&T, Deco & Speedtest scraper".to_string(),
+            instance.to_string(),
+        ),
+        "grafana" => (
+            12,
+            "Grafana".to_string(),
+            "Applications".to_string(),
+            "Dashboards & visual telemetry".to_string(),
+            instance.to_string(),
+        ),
+        "otel-collector" => (
+            20,
+            "OTel Collector".to_string(),
+            "Metrics & Thanos".to_string(),
+            "OTLP metrics pipeline".to_string(),
+            instance.to_string(),
+        ),
+        "prometheus" => (
+            21,
+            "Prometheus".to_string(),
+            "Metrics & Thanos".to_string(),
+            "7-day local TSDB".to_string(),
+            "prometheus:9090".to_string(),
+        ),
+        "thanos" => {
+            if instance.starts_with("thanos-query") {
+                (
+                    30,
+                    "Thanos Query".to_string(),
+                    "Metrics & Thanos".to_string(),
+                    "Unified PromQL engine".to_string(),
+                    instance.to_string(),
+                )
+            } else if instance.starts_with("thanos-sidecar") {
+                (
+                    31,
+                    "Thanos Sidecar".to_string(),
+                    "Metrics & Thanos".to_string(),
+                    "TSDB block uploader".to_string(),
+                    instance.to_string(),
+                )
+            } else if instance.starts_with("thanos-store") {
+                (
+                    32,
+                    "Thanos Store".to_string(),
+                    "Metrics & Thanos".to_string(),
+                    "Historical S3 block reader".to_string(),
+                    instance.to_string(),
+                )
+            } else if instance.starts_with("thanos-compactor") {
+                (
+                    33,
+                    "Thanos Compactor".to_string(),
+                    "Metrics & Thanos".to_string(),
+                    "5m & 1h downsampler".to_string(),
+                    instance.to_string(),
+                )
+            } else {
+                (
+                    39,
+                    format!("Thanos ({instance})"),
+                    "Metrics & Thanos".to_string(),
+                    "Thanos component".to_string(),
+                    instance.to_string(),
+                )
+            }
+        }
+        "macos-host" => (
+            91,
+            "macOS Node Exporter".to_string(),
+            "Host & Storage".to_string(),
+            "joshuatree CPU, RAM & disk metrics".to_string(),
+            "joshuatree:9100".to_string(),
+        ),
+        _ => (
+            99,
+            job.to_string(),
+            "Other".to_string(),
+            String::new(),
+            instance.to_string(),
+        ),
+    }
+}
+
 fn mac_band_key(s: &InstantSample) -> (String, String) {
     (
         s.metric.get("mac").cloned().unwrap_or_default(),
@@ -1094,7 +1235,13 @@ fn compute_health(
         .services
         .iter()
         .filter(|s| !s.up)
-        .map(|s| s.job.as_str())
+        .map(|s| {
+            if s.display_name.is_empty() {
+                s.job.as_str()
+            } else {
+                s.display_name.as_str()
+            }
+        })
         .collect();
     let storage_ok = storage.minio_healthy && !storage.compactor_halted && down_services.is_empty();
     if !storage.minio_healthy {
