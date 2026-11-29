@@ -4,8 +4,8 @@ set -e
 SSH_TARGET="joshuatree"
 DEPLOY_DIR="~/att-air-stats"
 
-echo "=== 1. Building Go backend OCI image tarball using Bazel ==="
-bazel build --platforms=@rules_go//go/toolchain:linux_amd64 //cmd/server:tarball_file
+echo "=== 1. Building Go collector & Rust+React web-monitor OCI images using Bazel ==="
+bazel build --platforms=//platforms:linux_amd64 //cmd/collector:tarball_file //services/web-monitor:tarball_file
 
 echo "=== 2. Creating deployment directories on remote host ($SSH_TARGET) ==="
 ssh "$SSH_TARGET" "mkdir -p $DEPLOY_DIR/prometheus $DEPLOY_DIR/thanos $DEPLOY_DIR/grafana/provisioning/datasources $DEPLOY_DIR/grafana/provisioning/dashboards $DEPLOY_DIR/grafana/dashboards"
@@ -20,8 +20,9 @@ scp grafana/dashboards/*.json "$SSH_TARGET":"$DEPLOY_DIR/grafana/dashboards/"
 scp deco_forwarder.py "$SSH_TARGET":"$DEPLOY_DIR/"
 scp com.att-air-stats.deco-forwarder.plist "$SSH_TARGET":"~/Library/LaunchAgents/"
 
-echo "=== 4. Copying OCI image tarball to remote host ==="
-scp bazel-bin/cmd/server/tarball/tarball.tar "$SSH_TARGET":"$DEPLOY_DIR/server_image.tar"
+echo "=== 4. Copying OCI image tarballs to remote host ==="
+scp bazel-bin/cmd/collector/tarball/tarball.tar "$SSH_TARGET":"$DEPLOY_DIR/collector_image.tar"
+scp bazel-bin/services/web-monitor/tarball/tarball.tar "$SSH_TARGET":"$DEPLOY_DIR/web_monitor_image.tar"
 
 echo "=== 5. Loading container image and restarting services on remote host ==="
 ssh "$SSH_TARGET" "
@@ -36,9 +37,11 @@ ssh "$SSH_TARGET" "
   fi
   docker context use colima >/dev/null 2>&1 || export DOCKER_HOST=\"unix://\$HOME/.colima/default/docker.sock\"
 
-  echo 'Loading backend container image into Docker...'
-  docker load -i server_image.tar
-  rm server_image.tar
+  echo 'Loading collector and web-monitor container images into Docker...'
+  docker load -i collector_image.tar
+  rm collector_image.tar
+  docker load -i web_monitor_image.tar
+  rm web_monitor_image.tar
 
   # Ensure ~/deco.pass exists as a regular file so Docker bind mount doesn't create a directory
   if [ ! -f ~/deco.pass ]; then
@@ -220,8 +223,8 @@ except urllib.error.HTTPError as e:
 PYEOF
 
   echo 'Restarting monitoring stack...'
-  /usr/local/Cellar/docker-compose/*/bin/docker-compose down || true
-  /usr/local/Cellar/docker-compose/*/bin/docker-compose up -d
+  /usr/local/Cellar/docker-compose/*/bin/docker-compose down --remove-orphans || true
+  /usr/local/Cellar/docker-compose/*/bin/docker-compose up -d --remove-orphans
 
   echo 'Monitoring stack started successfully!'
   echo 'Running containers:'

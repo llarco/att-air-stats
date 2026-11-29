@@ -1,0 +1,16 @@
+load("@rules_proto//proto:defs.bzl", "proto_library")
+load("@rules_rust_prost//:defs.bzl", "rust_prost_library")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["monitoring.proto"])
+
+proto_library(
+    name = "monitoring_proto",
+    srcs = ["monitoring.proto"],
+)
+
+rust_prost_library(
+    name = "monitoring_rust_proto",
+    proto = ":monitoring_proto",
+)

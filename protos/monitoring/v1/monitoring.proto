@@ -1,0 +1,270 @@
+syntax = "proto3";
+
+package monitoring.v1;
+
+service MonitoringService {
+  // Returns a complete live snapshot across internet, Deco mesh, network health, host, and storage.
+  rpc GetOverview(GetOverviewRequest) returns (GetOverviewResponse);
+
+  // Returns downsampled time-series data from Thanos Query for interactive mobile charts.
+  rpc GetTimeSeries(GetTimeSeriesRequest) returns (GetTimeSeriesResponse);
+
+  // Returns connected and recent Deco clients with live speeds and 1-hour stability counts.
+  rpc GetClients(GetClientsRequest) returns (GetClientsResponse);
+
+  // Manually triggers an on-demand speedtest on the collector service via east-west API.
+  rpc TriggerSpeedtest(TriggerSpeedtestRequest) returns (TriggerSpeedtestResponse);
+}
+
+message GetOverviewRequest {}
+
+message GetOverviewResponse {
+  int64 timestamp_unix = 1;
+  HealthSummary health = 2;
+  SpeedtestSnapshot speedtest = 3;
+  CellularSnapshot cellular = 4;
+  DecoSnapshot deco = 5;
+  NetworkHealthSnapshot network_health = 6;
+  HostSnapshot host = 7;
+  StorageSnapshot storage = 8;
+}
+
+message HealthSummary {
+  string overall_status = 1; // "healthy", "degraded", "critical"
+  bool internet_ok = 2;
+  bool cellular_ok = 3;
+  bool mesh_ok = 4;
+  bool host_ok = 5;
+  bool storage_ok = 6;
+  repeated string alerts = 7;
+}
+
+message SpeedtestSnapshot {
+  double download_mbps = 1;
+  double upload_mbps = 2;
+  double ping_ms = 3;
+  double ping_jitter_ms = 4;
+  double download_latency_ms = 5;
+  double upload_latency_ms = 6;
+  int64 last_run_unix = 7;
+  bool ok = 8;
+}
+
+message CellularSnapshot {
+  double rsrp_dbm = 1;
+  double rsrq_db = 2;
+  double sinr_db = 3;
+  int32 ran_mode = 4;
+  string ran_mode_label = 5;
+  bool attached = 6;
+  bool rrc_connected = 7;
+  bool sim_ok = 8;
+  bool broadband_up = 9;
+  double rx_bps = 10;
+  double tx_bps = 11;
+  double tx_drops_per_sec = 12;
+  double rx_drops_per_sec = 13;
+  double errors_per_sec = 14;
+}
+
+message BandCount {
+  string band = 1;
+  int32 count = 2;
+}
+
+message BackhaulLink {
+  string band = 1;
+  double rx_mbps = 2;
+  double tx_mbps = 3;
+  double signal_dbm = 4;
+  int32 signal_level = 5;
+}
+
+message MeshNode {
+  string name = 1;
+  string role = 2;
+  string model = 3;
+  string mac = 4;
+  string ip = 5;
+  string firmware = 6;
+  string connection = 7;
+  bool online = 8;
+  repeated BackhaulLink backhaul = 9;
+  int32 clients_online = 10;
+  double traffic_down_mbps = 11;
+  double traffic_up_mbps = 12;
+  double backhaul_util_percent = 13;
+}
+
+message DecoSnapshot {
+  bool wan_online = 1;
+  bool wan_link_up = 2;
+  double uptime_seconds = 3;
+  string external_ip = 4;
+  bool nat_enabled = 5;
+  string wan_error = 6;
+  int32 upnp_port_mappings = 7;
+  double cpu_percent = 8;
+  double memory_percent = 9;
+  int32 nodes_online = 10;
+  int32 nodes_total = 11;
+  int32 clients_online = 12;
+  int32 clients_total = 13;
+  double wan_rx_bps = 14;
+  double wan_tx_bps = 15;
+  repeated BandCount clients_by_band = 16;
+  repeated MeshNode nodes = 17;
+}
+
+message ProbeStatus {
+  string target = 1;
+  string address = 2;
+  bool up = 3;
+  double rtt_ms = 4;
+  double jitter_ms = 5;
+  double loss_percent = 6;
+}
+
+message ClientFlap {
+  string name = 1;
+  string mac = 2;
+  double count_1h = 3;
+}
+
+message NetworkHealthSnapshot {
+  repeated ProbeStatus probes = 1;
+  double wifi_disconnects_1h = 2;
+  double wifi_assoc_per_min = 3;
+  double dhcp_acks_per_min = 4;
+  double arp_misses_per_min = 5;
+  double wan_warnings_per_min = 6;
+  repeated ClientFlap top_disconnects_1h = 7;
+  repeated ClientFlap top_band_switches_1h = 8;
+}
+
+message HostSnapshot {
+  string hostname = 1;
+  double cpu_percent = 2;
+  double memory_percent = 3;
+  double memory_active_bytes = 4;
+  double memory_wired_bytes = 5;
+  double memory_compressed_bytes = 6;
+  double memory_swap_used_bytes = 7;
+  double memory_total_bytes = 8;
+  double load_1m = 9;
+  double load_5m = 10;
+  double load_15m = 11;
+  double ssd_avail_bytes = 12;
+  double ssd_total_bytes = 13;
+  double lacie_avail_bytes = 14;
+  double lacie_total_bytes = 15;
+  double uptime_seconds = 16;
+  double net_rx_bps = 17;
+  double net_tx_bps = 18;
+}
+
+message ServiceTarget {
+  string job = 1;
+  string instance = 2;
+  bool up = 3;
+  double memory_bytes = 4;
+  double cpu_cores = 5;
+}
+
+message CollectorStatus {
+  string name = 1;
+  bool ok = 2;
+}
+
+message StorageSnapshot {
+  bool minio_healthy = 1;
+  int32 minio_drives_online = 2;
+  double bucket_bytes = 3;
+  int64 bucket_objects = 4;
+  int32 thanos_store_blocks = 5;
+  bool compactor_halted = 6;
+  double thanos_query_qps = 7;
+  double minio_s3_qps = 8;
+  double minio_error_qps = 9;
+  double minio_in_bps = 10;
+  double minio_out_bps = 11;
+  double prometheus_head_series = 12;
+  double prometheus_samples_per_sec = 13;
+  repeated ServiceTarget services = 14;
+  repeated CollectorStatus collectors = 15;
+}
+
+enum TimeRange {
+  TIME_RANGE_UNSPECIFIED = 0;
+  TIME_RANGE_LAST_1H = 1;
+  TIME_RANGE_LAST_6H = 2;
+  TIME_RANGE_LAST_24H = 3;
+  TIME_RANGE_LAST_7D = 4;
+  TIME_RANGE_LAST_30D = 5;
+}
+
+enum SeriesCategory {
+  SERIES_CATEGORY_UNSPECIFIED = 0;
+  SERIES_CATEGORY_SPEEDTEST = 1;
+  SERIES_CATEGORY_CELLULAR = 2;
+  SERIES_CATEGORY_THROUGHPUT = 3;
+  SERIES_CATEGORY_LATENCY = 4;
+  SERIES_CATEGORY_DROPS = 5;
+  SERIES_CATEGORY_WIFI_CHURN = 6;
+  SERIES_CATEGORY_DECO_RESOURCES = 7;
+  SERIES_CATEGORY_HOST_RESOURCES = 8;
+  SERIES_CATEGORY_STORAGE_QPS = 9;
+  SERIES_CATEGORY_BACKHAUL_LINK = 10;
+  SERIES_CATEGORY_BACKHAUL_TRAFFIC = 11;
+  SERIES_CATEGORY_BACKHAUL_TOTAL_CAPACITY = 12;
+}
+
+message GetTimeSeriesRequest {
+  TimeRange range = 1;
+  SeriesCategory category = 2;
+}
+
+message DataPoint {
+  int64 timestamp_unix = 1;
+  double value = 2;
+}
+
+message MetricSeries {
+  string id = 1;
+  string label = 2;
+  string unit = 3;
+  repeated DataPoint points = 4;
+}
+
+message GetTimeSeriesResponse {
+  repeated MetricSeries series = 1;
+}
+
+message GetClientsRequest {
+  string band_filter = 1;
+  string search = 2;
+}
+
+message ConnectedClient {
+  string name = 1;
+  string mac = 2;
+  string ip = 3;
+  string connection = 4;
+  string client_type = 5;
+  bool online = 6;
+  double down_kbps = 7;
+  double up_kbps = 8;
+  double disconnects_1h = 9;
+  double band_switches_1h = 10;
+}
+
+message GetClientsResponse {
+  repeated ConnectedClient clients = 1;
+}
+
+message TriggerSpeedtestRequest {}
+
+message TriggerSpeedtestResponse {
+  bool already_running = 1;
+  SpeedtestSnapshot result = 2;
+}

@@ -1,7 +1,7 @@
 services:
-  backend:
-    image: att-air-stats/backend:latest
-    container_name: internet-monitor-backend
+  collector:
+    image: att-air-stats/collector:latest
+    container_name: internet-monitor-collector
     ports:
       - "8080:8080"
     environment:
@@ -21,6 +21,22 @@ services:
     volumes:
       - /Users/luislarco/att-router.pass:/app/att-router.pass:ro
       - /Users/luislarco/deco.pass:/app/deco.pass:ro
+    restart: unless-stopped
+
+  web-monitor:
+    image: att-air-stats/web-monitor:latest
+    container_name: internet-monitor-web
+    ports:
+      - "80:8080"
+    environment:
+      - PORT=8080
+      - THANOS_URL=http://thanos-query:9090
+      - COLLECTOR_URL=http://collector:8080
+      - STATIC_DIR=/app/static
+      - RUST_LOG=info
+    depends_on:
+      - thanos-query
+      - collector
     restart: unless-stopped
 
   otel-collector:

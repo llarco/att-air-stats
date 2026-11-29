@@ -5,6 +5,12 @@
 __pycache__/
 *.py[cod]
 
+# Node / Web build artifacts
+node_modules/
+services/web-monitor/web/dist/
+services/web-monitor/web/src/gen/
+services/web-monitor/web/__tw_scan/
+
 # Local secrets & runtime artifacts
 *.pass
 .env

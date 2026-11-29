@@ -1,14 +1,19 @@
 # AT&T Internet Air & TP-Link Deco BE63 Monitor
 
-A light, cross-compiled Go backend server built with Bazel 8 Bzlmod (`rules_go` and `rules_oci`), designed to scrape diagnostics and signal quality metrics from an AT&T Internet Air (CGW450 All-Fi Hub) gateway and TP-Link Deco BE63 mesh router network. It exports these metrics via OpenTelemetry / Prometheus and pre-provisions a Grafana dashboard for full-network visual telemetry.
+A full-stack home network & infrastructure observability platform built hermetically with Bazel 8 Bzlmod (`rules_go`, `rules_rust`, `rules_rust_prost`, `aspect_rules_js`, `hermetic_cc_toolchain`, and `rules_oci`):
+
+- **Go Collector (`cmd/collector`)**: Scrapes diagnostics and signal quality metrics from an AT&T Internet Air (CGW450 All-Fi Hub) gateway, TP-Link Deco BE63 mesh network (UPnP IGD + authenticated local Web API + syslog churn), active TCP latency probes, and periodic/on-demand native Ookla speedtests. Exports metrics via OpenTelemetry / Prometheus / Thanos / MinIO.
+- **Rust + React/TypeScript Mobile Web Monitor (`services/web-monitor`)**: Serves a mobile-first (iPhone-friendly) React + TypeScript web UI alongside a **ConnectRPC** API (defined in Protobuf at `//protos/monitoring/v1/monitoring.proto`) on port `80` (`http://joshuatree.local`), backed by Thanos Query and an east-west API to `collector` for on-demand speedtests.
+- **Grafana + Thanos + MinIO**: Pre-provisioned Grafana dashboards (`:3000`) and unlimited long-term metrics storage on `/Volumes/LaCie`.
 
 ## Features
 
-- **Programmatic Speedtests**: Runs periodic internet speedtests in the background (default: 1 hour) using a pure Go implementation (`speedtest-go`) to prevent bandwidth saturation and serve scraped results instantly.
+- **Mobile-Friendly Web Monitor (`http://joshuatree.local`)**: Clean dark-mode iOS/mobile UI displaying overall system health, Speedtest hero with one-tap **Run Speedtest** button, 5G cellular signal quality, active LAN/WAN latency probes, interactive time-series charts (`1H`–`30D`), Deco mesh nodes & searchable clients, and `joshuatree` host/Thanos/MinIO telemetry.
+- **Programmatic & On-Demand Speedtests**: Runs periodic native Ookla speedtests (default: 1 hour) and exposes `POST /api/v1/speedtest/trigger` (invoked via `MonitoringService.TriggerSpeedtest` ConnectRPC) for manual runs.
 - **AT&T Cellular Signal Diagnostics**: Logs into the AT&T gateway web portal (`192.168.1.254`) using the device's access code, extracting live 5G n77 Band measurements (RSRP, RSRQ, SINR) and network states (RAN Mode, Attach Status, SIM Status).
 - **AT&T WAN Throughput**: Tracks raw packet, byte, drop, and error counters from `/cgi-bin/broadbandstatistics.ha`.
-- **TP-Link Deco BE63 Telemetry**: Scrapes the local Deco router via UPnP IGD (`WANIPConnection` and `WANCommonInterfaceConfig`) to monitor WAN status, uptime, physical link state, and tx/rx byte/packet counters without needing web login sessions.
-- **Auto-Provisioned Dashboard**: A complete Prometheus and Grafana container environment pre-loaded with a dark-mode monitoring dashboard.
+- **TP-Link Deco BE63 Telemetry**: Scrapes UPnP IGD + authenticated local Web API + syslog churn to track WAN status, router CPU/memory, mesh node backhaul speeds/signal, connected clients, and Wi-Fi disconnects / band switches.
+- **Auto-Provisioned Dashboards**: Prometheus, Thanos, native MinIO, and Grafana containers pre-loaded with Internet & Infrastructure dashboards.
 
 ---
 
@@ -16,27 +21,33 @@ A light, cross-compiled Go backend server built with Bazel 8 Bzlmod (`rules_go` 
 
 ```text
 ├── BUILD.bazel              # Root Gazelle configuration
-├── MODULE.bazel             # Bzlmod dependencies (rules_go, rules_oci, rules_pkg)
-├── go.mod / go.sum          # Go modules configuration
+├── MODULE.bazel             # Bzlmod dependencies (Go, Rust, Prost, Zig CC, JS, OCI)
+├── platforms/
+│   └── BUILD.bazel          # Cross-compilation platform (//platforms:linux_amd64)
+├── protos/
+│   ├── BUILD.bazel          # Custom rust_prost_toolchain
+│   └── monitoring/v1/
+│       └── monitoring.proto # MonitoringService ConnectRPC protobuf schema
 ├── cmd/
-│   └── server/
-│       ├── BUILD.bazel      # OCI image packaging targets
-│       └── main.go          # Server entrypoint and collector loops
-├── pkg/
 │   └── collector/
-│       ├── attair.go        # AT&T gateway scraper (broadband & authenticated cellular)
-│       ├── deco.go          # TP-Link Deco BE63 UPnP IGD scraper
-│       └── speedtest.go     # Background speedtest runner
+│       ├── BUILD.bazel      # Go collector binary & OCI image targets
+│       └── main.go          # Collector entrypoint, OTel loops, east-west API
+├── pkg/
+│   └── collector/           # AT&T, Deco UPnP/Web/Syslog, Probes, Speedtest collectors
+├── services/
+│   └── web-monitor/
+│       ├── BUILD.bazel      # Rust binary, tests & OCI image targets
+│       ├── src/             # Axum ConnectRPC + static SPA server (Rust)
+│       └── web/             # Mobile-first React + TypeScript + Connect-ES UI
 ├── prometheus/
 │   └── prometheus.yml       # Prometheus scrape targets configuration
 ├── grafana/
 │   ├── provisioning/        # Auto-provisioning datasources & dashboards config
-│   └── dashboards/
-│       └── internet_dashboard.json  # Pre-built monitoring Grafana dashboard
-├── deco_forwarder.py        # Host-level UPnP proxy bridging Docker to Deco LAN
+│   └── dashboards/          # Pre-built Internet & Infrastructure Grafana dashboards
+├── deco_forwarder.py        # Host-level proxy (Deco UPnP/Web + native Ookla speedtest)
 ├── com.att-air-stats.deco-forwarder.plist # macOS launchd daemon configuration
-├── deploy.sh                # Automation script to build and deploy remotely
-└── docker-compose.yml       # Orchestrates running of the container stack
+├── deploy.sh                # Builds linux/amd64 OCI images via Bazel & deploys to joshuatree
+└── docker-compose.yml       # Orchestrates running of the full container stack
 ```
 
 ---
@@ -57,20 +68,26 @@ A light, cross-compiled Go backend server built with Bazel 8 Bzlmod (`rules_go` 
 bazel build //...
 ```
 
-### 2. Run the Go server locally
+### 2. Run the Go collector locally
 Make sure `~/att-router.pass` is present.
 ```bash
-bazel run //cmd/server:server
+bazel run //cmd/collector:collector
 ```
 *Metrics are served at: [http://localhost:8080/metrics](http://localhost:8080/metrics)*
 
-### 3. Generate or update Bazel BUILD files
+### 3. Build & test the Rust + React web monitor
+```bash
+bazel test //pkg/... //services/web-monitor:web_monitor_test
+bazel build --platforms=//platforms:linux_amd64 //cmd/collector:tarball_file //services/web-monitor:tarball_file
+```
+
+### 4. Generate or update Bazel BUILD files
 If you add new Go source files or imports:
 ```bash
 bazel run //:gazelle
 ```
 
-### 4. Tidy Go dependencies
+### 5. Tidy Go dependencies
 ```bash
 bazel run @rules_go//go -- mod tidy
 ```

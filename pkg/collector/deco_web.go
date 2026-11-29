@@ -81,20 +81,24 @@ type clientFlapState struct {
 }
 
 type DecoMeshNode struct {
-	Name           string
-	Role           string
-	Model          string
-	MAC            string
-	IP             string
-	Firmware       string
-	Online         bool
-	ConnectionType string
-	Signal2G       *float64
-	Signal5G       *float64
-	Signal6G       *float64
-	SignalDBm      map[string]float64
-	BackhaulRxMbps map[string]float64
-	BackhaulTxMbps map[string]float64
+	Name            string
+	Role            string
+	Model           string
+	MAC             string
+	IP              string
+	Firmware        string
+	Online          bool
+	ConnectionType  string
+	Signal2G        *float64
+	Signal5G        *float64
+	Signal6G        *float64
+	SignalDBm       map[string]float64
+	BackhaulRxMbps  map[string]float64
+	BackhaulTxMbps  map[string]float64
+	ClientsOnline   int
+	TrafficDownMbps float64
+	TrafficUpMbps   float64
+	BackhaulUtilPct float64
 }
 
 type DecoClient struct {
@@ -721,6 +725,83 @@ func (c *DecoWebCollector) scrapeOnce(ctx context.Context) {
 		log.Printf("Deco Web API device_list scrape failed: %v", err)
 	}
 
+	// 2b. Per-node connected clients & live traffic (used to measure satellite backhaul utilization)
+	for i := range nodes {
+		if nodes[i].MAC == "" {
+			continue
+		}
+		nodePayload := map[string]any{
+			"operation": "read",
+			"params":    map[string]string{"device_mac": nodes[i].MAC},
+		}
+		res, err := c.callAPI(ctx, "/admin/client?form=client_list", nodePayload)
+		if err != nil {
+			continue
+		}
+		var nodeClResp struct {
+			ClientList []struct {
+				Online    any             `json:"online"`
+				DownSpeed json.RawMessage `json:"down_speed"`
+				UpSpeed   json.RawMessage `json:"up_speed"`
+			} `json:"client_list"`
+		}
+		if json.Unmarshal(res, &nodeClResp) != nil {
+			continue
+		}
+		var onlineCount int
+		var downKBps, upKBps float64
+		for _, cl := range nodeClResp.ClientList {
+			online := false
+			switch v := cl.Online.(type) {
+			case bool:
+				online = v
+			case float64:
+				online = v != 0
+			case string:
+				online = v == "1" || strings.EqualFold(v, "true") || strings.EqualFold(v, "online")
+			}
+			if !online {
+				continue
+			}
+			onlineCount++
+			if d, ok := parseFlexibleFloat(cl.DownSpeed); ok && d > 0 {
+				downKBps += d
+			}
+			if u, ok := parseFlexibleFloat(cl.UpSpeed); ok && u > 0 {
+				upKBps += u
+			}
+		}
+		nodes[i].ClientsOnline = onlineCount
+		// Deco reports client speeds in KB/s; convert to Mbps (1 KB/s = 0.008 Mbps).
+		nodes[i].TrafficDownMbps = downKBps * 8.0 / 1000.0
+		nodes[i].TrafficUpMbps = upKBps * 8.0 / 1000.0
+
+		if !strings.EqualFold(nodes[i].Role, "master") {
+			var capMbps float64
+			bands := make(map[string]struct{})
+			for b := range nodes[i].BackhaulRxMbps {
+				bands[b] = struct{}{}
+			}
+			for b := range nodes[i].BackhaulTxMbps {
+				bands[b] = struct{}{}
+			}
+			for b := range bands {
+				rx := nodes[i].BackhaulRxMbps[b]
+				tx := nodes[i].BackhaulTxMbps[b]
+				if rx > 0 && tx > 0 {
+					capMbps += (rx + tx) / 2.0
+				} else if rx > 0 {
+					capMbps += rx
+				} else {
+					capMbps += tx
+				}
+			}
+			if capMbps > 0 {
+				nodes[i].BackhaulUtilPct = ((nodes[i].TrafficDownMbps + nodes[i].TrafficUpMbps) / capMbps) * 100.0
+			}
+		}
+	}
+
 	// 3. Connected clients list
 	clientPayload := map[string]any{
 		"operation": "read",
@@ -1064,6 +1145,34 @@ func (c *DecoWebCollector) RegisterMetrics(meter metric.Meter) error {
 	if err != nil {
 		return err
 	}
+	nodeClientsOnlineGauge, err := meter.Float64ObservableGauge(
+		"deco_mesh_node_clients_online",
+		metric.WithDescription("Online clients currently attached to a specific Deco mesh node"),
+	)
+	if err != nil {
+		return err
+	}
+	nodeTrafficDownGauge, err := meter.Float64ObservableGauge(
+		"deco_mesh_node_traffic_down_mbps",
+		metric.WithDescription("Aggregate live download traffic (Mbps) of clients attached to a Deco mesh node"),
+	)
+	if err != nil {
+		return err
+	}
+	nodeTrafficUpGauge, err := meter.Float64ObservableGauge(
+		"deco_mesh_node_traffic_up_mbps",
+		metric.WithDescription("Aggregate live upload traffic (Mbps) of clients attached to a Deco mesh node"),
+	)
+	if err != nil {
+		return err
+	}
+	nodeBackhaulUtilGauge, err := meter.Float64ObservableGauge(
+		"deco_mesh_node_backhaul_util_percent",
+		metric.WithDescription("Estimated wireless backhaul utilization percentage for satellite Deco mesh nodes"),
+	)
+	if err != nil {
+		return err
+	}
 	clientsOnlineGauge, err := meter.Float64ObservableGauge(
 		"deco_clients_online",
 		metric.WithDescription("Total currently online clients on Deco network"),
@@ -1263,6 +1372,20 @@ func (c *DecoWebCollector) RegisterMetrics(meter metric.Meter) error {
 					attribute.String("band", band),
 				))
 			}
+			nodeTrafficAttrs := metric.WithAttributes(
+				attribute.String("name", n.Name),
+				attribute.String("role", n.Role),
+				attribute.String("mac", n.MAC),
+			)
+			obs.ObserveFloat64(nodeClientsOnlineGauge, float64(n.ClientsOnline), nodeTrafficAttrs)
+			obs.ObserveFloat64(nodeTrafficDownGauge, n.TrafficDownMbps, nodeTrafficAttrs)
+			obs.ObserveFloat64(nodeTrafficUpGauge, n.TrafficUpMbps, nodeTrafficAttrs)
+			if !strings.EqualFold(n.Role, "master") {
+				obs.ObserveFloat64(nodeBackhaulUtilGauge, n.BackhaulUtilPct, metric.WithAttributes(
+					attribute.String("name", n.Name),
+					attribute.String("mac", n.MAC),
+				))
+			}
 		}
 		obs.ObserveFloat64(nodesTotalGauge, float64(len(c.nodes)))
 		obs.ObserveFloat64(nodesOnlineGauge, float64(onlineNodes))
@@ -1325,6 +1448,7 @@ func (c *DecoWebCollector) RegisterMetrics(meter metric.Meter) error {
 		webSuccessGauge, cpuGauge, memGauge,
 		nodesTotalGauge, nodesOnlineGauge, nodeOnlineGauge,
 		nodeSignalGauge, nodeSignalDBmGauge, nodeBackhaulRxGauge, nodeBackhaulTxGauge,
+		nodeClientsOnlineGauge, nodeTrafficDownGauge, nodeTrafficUpGauge, nodeBackhaulUtilGauge,
 		clientsOnlineGauge, clientsTotalGauge, clientsByConnGauge,
 		totalDownGauge, totalUpGauge, clientDownGauge, clientUpGauge, clientOnlineGauge,
 		clientDisconnectsCounter, clientReconnectsCounter, clientBandChangesCounter, clientFlapsCounter,

@@ -3,9 +3,9 @@ load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
 load("@rules_pkg//pkg:pkg.bzl", "pkg_tar")
 
 go_library(
-    name = "server_lib",
+    name = "collector_lib",
     srcs = ["main.go"],
-    importpath = "github.com/llarco/att-air-stats/cmd/server",
+    importpath = "github.com/llarco/att-air-stats/cmd/collector",
     visibility = ["//visibility:private"],
     deps = [
         "//pkg/collector",
@@ -18,8 +18,8 @@ go_library(
 )
 
 go_binary(
-    name = "server",
-    embed = [":server_lib"],
+    name = "collector",
+    embed = [":collector_lib"],
     goarch = "amd64",
     goos = "linux",
     pure = "on",
@@ -27,21 +27,21 @@ go_binary(
 )
 
 pkg_tar(
-    name = "server_tar",
-    srcs = [":server"],
+    name = "collector_tar",
+    srcs = [":collector"],
 )
 
 oci_image(
     name = "image",
     base = "@distroless_static",
-    entrypoint = ["/server"],
-    tars = [":server_tar"],
+    entrypoint = ["/collector"],
+    tars = [":collector_tar"],
 )
 
 oci_load(
     name = "tarball",
     image = ":image",
-    repo_tags = ["att-air-stats/backend:latest"],
+    repo_tags = ["att-air-stats/collector:latest"],
 )
 
 filegroup(

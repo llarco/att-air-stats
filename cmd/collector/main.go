@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"log"
 	"net/http"
 	"os"
@@ -154,11 +155,29 @@ func main() {
 	}
 	go probeCollector.RunLoop(ctx, 15*time.Second)
 
-	// Simple HTTP server for healthchecks
+	// HTTP server for healthchecks and east-west control APIs
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("OK"))
+	})
+	mux.HandleFunc("/api/v1/speedtest/trigger", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		log.Println("Received east-west TriggerSpeedtest request")
+		res, err := stCollector.TriggerNow(r.Context())
+		w.Header().Set("Content-Type", "application/json")
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error":  err.Error(),
+				"result": res,
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(res)
 	})
 
 	server := &http.Server{

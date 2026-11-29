@@ -16,6 +16,8 @@ import (
 
 type SpeedtestCollector struct {
 	mu           sync.RWMutex
+	runMu        sync.Mutex
+	inFlight     bool
 	hostURL      string
 	initialDelay time.Duration
 	client       *http.Client
@@ -29,6 +31,18 @@ type SpeedtestCollector struct {
 	lastRun      time.Time
 	runSuccess   float64
 	hasResult    bool
+}
+
+type SpeedtestResult struct {
+	DownloadMbps      float64 `json:"download_mbps"`
+	UploadMbps        float64 `json:"upload_mbps"`
+	PingMs            float64 `json:"ping_ms"`
+	PingJitterMs      float64 `json:"ping_jitter_ms"`
+	DownloadLatencyMs float64 `json:"download_latency_ms"`
+	UploadLatencyMs   float64 `json:"upload_latency_ms"`
+	LastRunUnix       int64   `json:"last_run_unix"`
+	OK                bool    `json:"ok"`
+	AlreadyRunning    bool    `json:"already_running"`
 }
 
 type hostSpeedtestResponse struct {
@@ -154,7 +168,49 @@ func (c *SpeedtestCollector) runViaGo() (hostSpeedtestResponse, error) {
 	}, nil
 }
 
+// TriggerNow runs a speedtest on demand (east-west API from web-monitor).
+// If one is already running, it immediately returns AlreadyRunning=true with the latest snapshot.
+func (c *SpeedtestCollector) TriggerNow(ctx context.Context) (SpeedtestResult, error) {
+	if !c.runMu.TryLock() {
+		res := c.Snapshot()
+		res.AlreadyRunning = true
+		return res, nil
+	}
+	defer c.runMu.Unlock()
+
+	err := c.executeSpeedtestLocked(ctx)
+	return c.Snapshot(), err
+}
+
+func (c *SpeedtestCollector) Snapshot() SpeedtestResult {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	var lastUnix int64
+	if !c.lastRun.IsZero() {
+		lastUnix = c.lastRun.Unix()
+	}
+	return SpeedtestResult{
+		DownloadMbps:      c.dlSpeed,
+		UploadMbps:        c.ulSpeed,
+		PingMs:            c.latency * 1000.0,
+		PingJitterMs:      c.pingJitterMs,
+		DownloadLatencyMs: c.dlLatencyMs,
+		UploadLatencyMs:   c.ulLatencyMs,
+		LastRunUnix:       lastUnix,
+		OK:                c.runSuccess == 1.0,
+	}
+}
+
 func (c *SpeedtestCollector) runSpeedtest(ctx context.Context) {
+	if !c.runMu.TryLock() {
+		log.Println("Skipping scheduled Speedtest: a speedtest is already in progress")
+		return
+	}
+	defer c.runMu.Unlock()
+	_ = c.executeSpeedtestLocked(ctx)
+}
+
+func (c *SpeedtestCollector) executeSpeedtestLocked(ctx context.Context) error {
 	var (
 		res hostSpeedtestResponse
 		err error
@@ -171,7 +227,7 @@ func (c *SpeedtestCollector) runSpeedtest(ctx context.Context) {
 	if err != nil {
 		log.Printf("Speedtest failed: %v", err)
 		c.runSuccess = 0.0
-		return
+		return err
 	}
 
 	c.dlSpeed = res.DownloadMbps
@@ -187,6 +243,7 @@ func (c *SpeedtestCollector) runSpeedtest(ctx context.Context) {
 	log.Printf("Speedtest completed (%s, %s): DL=%.2f Mbps, UL=%.2f Mbps, Ping=%.2f ms (DL loaded=%.1f ms, UL loaded=%.1f ms)",
 		res.ServerName, res.ServerLocation, res.DownloadMbps, res.UploadMbps,
 		res.LatencySeconds*1000, res.DLLatencyMs, res.ULLatencyMs)
+	return nil
 }
 
 func (c *SpeedtestCollector) RegisterMetrics(meter metric.Meter) error {

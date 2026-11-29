@@ -1,0 +1,59 @@
+load("@web_npm//:defs.bzl", "npm_link_all_packages")
+load("@web_npm//services/web-monitor/web:@bufbuild/protoc-gen-es/package_json.bzl", protoc_gen_es_bin = "bin")
+load("@web_npm//services/web-monitor/web:typescript/package_json.bzl", tsc_bin = "bin")
+load("@web_npm//services/web-monitor/web:vite/package_json.bzl", vite_bin = "bin")
+
+package(default_visibility = ["//visibility:public"])
+
+npm_link_all_packages(name = "node_modules")
+
+protoc_gen_es_bin.protoc_gen_es_binary(
+    name = "protoc_gen_es",
+)
+
+# Generate Connect-ES / Protobuf-ES TypeScript code from //protos/monitoring/v1/monitoring.proto
+genrule(
+    name = "gen_monitoring_ts",
+    srcs = [
+        "//protos/monitoring/v1:monitoring.proto",
+    ],
+    outs = ["src/gen/monitoring/v1/monitoring_pb.ts"],
+    cmd = """
+        OUT_DIR="$$(dirname "$$(dirname "$$(dirname $@)")")"
+        mkdir -p "$$OUT_DIR"
+        BAZEL_BINDIR="$(BINDIR)" $(execpath @protobuf//:protoc) \
+            --plugin=protoc-gen-es="$(execpath :protoc_gen_es)" \
+            --es_out="$$OUT_DIR" \
+            --es_opt=target=ts \
+            -I protos \
+            $(location //protos/monitoring/v1:monitoring.proto)
+    """,
+    tools = [
+        ":protoc_gen_es",
+        "@protobuf//:protoc",
+    ],
+)
+
+_WEB_SRCS = glob(["src/**/*"]) + [
+    "index.html",
+    "package.json",
+    "tsconfig.json",
+    "vite.config.ts",
+    ":gen_monitoring_ts",
+    ":node_modules",
+]
+
+tsc_bin.tsc_test(
+    name = "typecheck_test",
+    args = ["--noEmit"],
+    chdir = package_name(),
+    data = _WEB_SRCS,
+)
+
+vite_bin.vite(
+    name = "dist",
+    srcs = _WEB_SRCS,
+    args = ["build"],
+    chdir = package_name(),
+    out_dirs = ["dist"],
+)
