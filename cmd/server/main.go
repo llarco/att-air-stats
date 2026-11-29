@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/luislarco/att-air-stats/pkg/collector"
+	"github.com/llarco/att-air-stats/pkg/collector"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"

@@ -1,4 +1,4 @@
-module github.com/luislarco/att-air-stats
+module github.com/llarco/att-air-stats
 
 go 1.25.0
 

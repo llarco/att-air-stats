@@ -9,7 +9,7 @@ go_library(
         "probe.go",
         "speedtest.go",
     ],
-    importpath = "github.com/luislarco/att-air-stats/pkg/collector",
+    importpath = "github.com/llarco/att-air-stats/pkg/collector",
     visibility = ["//visibility:public"],
     deps = [
         "@com_github_showwin_speedtest_go//speedtest",

@@ -5,7 +5,7 @@ load("@rules_pkg//pkg:pkg.bzl", "pkg_tar")
 go_library(
     name = "server_lib",
     srcs = ["main.go"],
-    importpath = "github.com/luislarco/att-air-stats/cmd/server",
+    importpath = "github.com/llarco/att-air-stats/cmd/server",
     visibility = ["//visibility:private"],
     deps = [
         "//pkg/collector",
