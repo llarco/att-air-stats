@@ -1,0 +1,222 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: thanos-store
+  labels:
+    app: thanos-store
+    {{- include "att-air-stats.labels" . | nindent 4 }}
+spec:
+  serviceName: thanos-store
+  replicas: 1
+  selector:
+    matchLabels:
+      app: thanos-store
+  template:
+    metadata:
+      labels:
+        app: thanos-store
+        {{- include "att-air-stats.labels" . | nindent 8 }}
+    spec:
+      containers:
+        - name: thanos-store
+          image: "{{ .Values.thanos.image.repository }}:{{ .Values.thanos.image.tag }}"
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+          args:
+            - "store"
+            - "--data-dir=/var/thanos/store"
+            - "--objstore.config-file=/etc/thanos/objstore.yml"
+            - "--grpc-address=0.0.0.0:10901"
+            - "--http-address=0.0.0.0:10902"
+          ports:
+            - name: grpc
+              containerPort: 10901
+            - name: http
+              containerPort: 10902
+          volumeMounts:
+            - name: cache
+              mountPath: /var/thanos/store
+            - name: objstore
+              mountPath: /etc/thanos
+              readOnly: true
+      volumes:
+        - name: objstore
+          secret:
+            secretName: {{ .Values.thanos.objstoreSecretName }}
+  volumeClaimTemplates:
+    - metadata:
+        name: cache
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ .Values.thanos.store.storageSize }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: thanos-store
+  labels:
+    app: thanos-store
+    {{- include "att-air-stats.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app: thanos-store
+  ports:
+    - name: grpc
+      port: 10901
+      targetPort: grpc
+    - name: http
+      port: 10902
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: thanos-compactor
+  labels:
+    app: thanos-compactor
+    {{- include "att-air-stats.labels" . | nindent 4 }}
+spec:
+  serviceName: thanos-compactor
+  replicas: 1
+  selector:
+    matchLabels:
+      app: thanos-compactor
+  template:
+    metadata:
+      labels:
+        app: thanos-compactor
+        {{- include "att-air-stats.labels" . | nindent 8 }}
+    spec:
+      containers:
+        - name: thanos-compactor
+          image: "{{ .Values.thanos.image.repository }}:{{ .Values.thanos.image.tag }}"
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+          args:
+            - "compact"
+            - "--data-dir=/var/thanos/compact"
+            - "--objstore.config-file=/etc/thanos/objstore.yml"
+            - "--http-address=0.0.0.0:10902"
+            - "--retention.resolution-raw=0d"
+            - "--retention.resolution-5m=0d"
+            - "--retention.resolution-1h=0d"
+            - "--wait"
+            - "--wait-interval=5m"
+          ports:
+            - name: http
+              containerPort: 10902
+          volumeMounts:
+            - name: data
+              mountPath: /var/thanos/compact
+            - name: objstore
+              mountPath: /etc/thanos
+              readOnly: true
+      volumes:
+        - name: objstore
+          secret:
+            secretName: {{ .Values.thanos.objstoreSecretName }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ .Values.thanos.compactor.storageSize }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: thanos-compactor
+  labels:
+    app: thanos-compactor
+    {{- include "att-air-stats.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app: thanos-compactor
+  ports:
+    - name: http
+      port: 10902
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: thanos-query
+  labels:
+    app: thanos-query
+    {{- include "att-air-stats.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: thanos-query
+  template:
+    metadata:
+      labels:
+        app: thanos-query
+        {{- include "att-air-stats.labels" . | nindent 8 }}
+    spec:
+      containers:
+        - name: thanos-query
+          image: "{{ .Values.thanos.image.repository }}:{{ .Values.thanos.image.tag }}"
+          args:
+            - "query"
+            - "--http-address=0.0.0.0:9090"
+            - "--grpc-address=0.0.0.0:10901"
+            - "--endpoint=thanos-sidecar:10901"
+            - "--endpoint=thanos-store:10901"
+            - "--query.replica-label=replica"
+            - "--query.auto-downsampling"
+          ports:
+            - name: http
+              containerPort: 9090
+            - name: grpc
+              containerPort: 10901
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: thanos-query
+  labels:
+    app: thanos-query
+    {{- include "att-air-stats.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app: thanos-query
+  ports:
+    - name: http
+      port: 9090
+      targetPort: http
+    - name: grpc
+      port: 10901
+      targetPort: grpc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: thanos-query-external
+  labels:
+    app: thanos-query
+    {{- include "att-air-stats.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.thanos.query.serviceType }}
+  selector:
+    app: thanos-query
+  ports:
+    - name: http
+      port: {{ .Values.thanos.query.externalPort }}
+      targetPort: http

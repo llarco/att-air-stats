@@ -1,0 +1,110 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web-monitor
+  labels:
+    app: web-monitor
+    {{- include "att-air-stats.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.webMonitor.replicas }}
+  selector:
+    matchLabels:
+      app: web-monitor
+  template:
+    metadata:
+      labels:
+        app: web-monitor
+        {{- include "att-air-stats.labels" . | nindent 8 }}
+    spec:
+      {{- include "att-air-stats.imagePullSecrets" . | nindent 6 }}
+      containers:
+        - name: web-monitor
+          image: "{{ .Values.webMonitor.image.repository }}:{{ .Values.webMonitor.image.tag }}"
+          imagePullPolicy: {{ .Values.webMonitor.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.webMonitor.port }}
+          env:
+            - name: PORT
+              value: "{{ .Values.webMonitor.port }}"
+            - name: THANOS_URL
+              value: "http://thanos-query:9090"
+            - name: COLLECTOR_URL
+              value: "http://collector:{{ .Values.collector.port }}"
+            - name: STATIC_DIR
+              value: "/app/static"
+            - name: RUST_LOG
+              value: "{{ .Values.webMonitor.rustLog }}"
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 30
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-monitor
+  labels:
+    app: web-monitor
+    {{- include "att-air-stats.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app: web-monitor
+  ports:
+    - name: http
+      port: {{ .Values.webMonitor.port }}
+      targetPort: http
+{{- if not .Values.webMonitor.ingress.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web-monitor-external
+  labels:
+    app: web-monitor
+    {{- include "att-air-stats.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.webMonitor.serviceType }}
+  selector:
+    app: web-monitor
+  ports:
+    - name: http
+      port: {{ .Values.webMonitor.externalPort }}
+      targetPort: http
+{{- end }}
+{{- if .Values.webMonitor.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web-monitor
+  labels:
+    app: web-monitor
+    {{- include "att-air-stats.labels" . | nindent 4 }}
+spec:
+  {{- if .Values.webMonitor.ingress.className }}
+  ingressClassName: {{ .Values.webMonitor.ingress.className }}
+  {{- end }}
+  rules:
+    - {{- if .Values.webMonitor.ingress.host }}
+      host: {{ .Values.webMonitor.ingress.host | quote }}
+      {{- end }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web-monitor
+                port:
+                  number: {{ .Values.webMonitor.port }}
+{{- end }}

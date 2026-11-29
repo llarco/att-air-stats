@@ -1,6 +1,7 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library")
-load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
+load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load", "oci_push")
 load("@rules_pkg//pkg:pkg.bzl", "pkg_tar")
+load("//platforms:transition.bzl", "linux_amd64_filegroup")
 
 go_library(
     name = "collector_lib",
@@ -35,13 +36,29 @@ oci_image(
     name = "image",
     base = "@distroless_static",
     entrypoint = ["/collector"],
+    labels = {
+        "org.opencontainers.image.source": "https://github.com/llarco/att-air-stats",
+        "org.opencontainers.image.description": "AT&T Internet Air & Deco BE63 OTel metrics collector",
+        "org.opencontainers.image.licenses": "MIT",
+    },
     tars = [":collector_tar"],
+)
+
+linux_amd64_filegroup(
+    name = "image_linux_amd64",
+    src = ":image",
+)
+
+oci_push(
+    name = "push",
+    image = ":image_linux_amd64",
+    repository = "ghcr.io/llarco/att-air-stats/collector",
 )
 
 oci_load(
     name = "tarball",
     image = ":image",
-    repo_tags = ["att-air-stats/collector:latest"],
+    repo_tags = ["ghcr.io/llarco/att-air-stats/collector:latest"],
 )
 
 filegroup(

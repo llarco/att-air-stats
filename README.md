@@ -94,29 +94,31 @@ bazel run @rules_go//go -- mod tidy
 
 ---
 
-## Production Deployment (`joshuatree`)
+## Production Deployment (`joshuatree` via GHCR + Colima Kubernetes + Helm)
 
-We cross-compile the Go server as a Linux `amd64` container image using Bazel on our local machine, transfer it to the remote MacMini (`joshuatree`), and deploy the compose stack on Colima.
+OCI images (`linux/amd64`) are built hermetically with Bazel `rules_oci` and pushed directly to **GitHub Container Registry (`ghcr.io/llarco/att-air-stats/{collector,web-monitor}`)** — no `scp` of image tarballs required. The stack runs on **Colima Kubernetes (`k3s`)** on `joshuatree` and is deployed via the Helm chart in [`charts/att-air-stats/`](charts/att-air-stats/).
 
 ### Long-Term Storage (Thanos + Native MinIO on `/Volumes/LaCie`)
-- **Prometheus** retains 7 days locally (`2h` blocks) and runs alongside **Thanos Sidecar**, which uploads 2-hour TSDB blocks (including previously compacted blocks) to **MinIO** (`bucket: thanos`).
-- **MinIO** runs natively on `joshuatree` via macOS `launchd` (`com.att-air-stats.minio.plist`) backed directly by `/Volumes/LaCie/att-air-stats/minio` (no Colima virtiofs mount required), with credentials auto-generated at `~/minio.env`.
+- **Prometheus** retains 7 days locally (`2h` blocks) alongside **Thanos Sidecar** in the same pod/PVC, uploading 2-hour TSDB blocks to **MinIO** (`bucket: thanos`).
+- **MinIO** runs natively on `joshuatree` via macOS `launchd` (`com.att-air-stats.minio.plist`) backed directly by `/Volumes/LaCie/att-air-stats/minio`, with credentials auto-generated at `~/minio.env`.
   - MinIO S3 API: `http://joshuatree.local:9000`
   - MinIO Web Console: `http://joshuatree.local:9001`
 - **Thanos Compactor** compacts blocks and builds **5m** and **1h** downsampled resolutions with unlimited retention (`0d`).
-- **Thanos Store Gateway** serves historical S3 blocks; **Thanos Query** (`http://joshuatree.local:19090`) merges live Prometheus + historical S3 data with auto-downsampling and serves as Grafana's Prometheus datasource.
+- **Thanos Store Gateway** serves historical S3 blocks; **Thanos Query** (`http://joshuatree.local:19090`) merges live Prometheus + historical S3 data with auto-downsampling and backs both Grafana (`http://joshuatree.local:3000`) and the mobile Web Monitor (`http://joshuatree.local`).
 
-To deploy or update, simply run:
+### Deploy a new version
+Authenticate Docker with GHCR once (`docker login ghcr.io -u llarco`), then run:
 ```bash
-./deploy.sh
+./deploy-helm.sh v0.1.0   # omit tag to use the current git short SHA
 ```
 
 This script will:
-1. Compile the Linux `amd64` OCI image tarball using Bazel.
-2. Synchronize configuration files, the launchd plist, and the image tarball to `joshuatree`.
-3. Start or reload the `deco_forwarder` service via macOS `launchd`.
-4. Load the image into the remote Colima Docker daemon.
-5. Restart the container stack via `docker compose`.
+1. Build and push `linux/amd64` images directly to GHCR via `bazel run //cmd/collector:push` and `bazel run //services/web-monitor:push`.
+2. Sync the Helm chart, Grafana dashboards, and `deco_forwarder.py` to `joshuatree`.
+3. Update Kubernetes Secrets (`att-air-secrets`, `thanos-objstore`) and the `grafana-dashboards` ConfigMap in namespace `monitoring`.
+4. Run `helm upgrade --install att-air-stats ./charts/att-air-stats --namespace monitoring --wait`.
+
+*(Legacy Docker Compose deployment is still preserved in `docker-compose.yml` and `deploy.sh`.)*
 
 ---
 

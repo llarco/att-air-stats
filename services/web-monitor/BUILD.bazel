@@ -1,6 +1,7 @@
-load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
+load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load", "oci_push")
 load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_test")
+load("//platforms:transition.bzl", "linux_amd64_filegroup")
 
 rust_binary(
     name = "web_monitor",
@@ -47,16 +48,32 @@ oci_image(
     name = "image",
     base = "@distroless_cc",
     entrypoint = ["/web_monitor"],
+    labels = {
+        "org.opencontainers.image.source": "https://github.com/llarco/att-air-stats",
+        "org.opencontainers.image.description": "Mobile-first ConnectRPC & React home network monitor",
+        "org.opencontainers.image.licenses": "MIT",
+    },
     tars = [
         ":binary_tar",
         ":static_tar",
     ],
 )
 
+linux_amd64_filegroup(
+    name = "image_linux_amd64",
+    src = ":image",
+)
+
+oci_push(
+    name = "push",
+    image = ":image_linux_amd64",
+    repository = "ghcr.io/llarco/att-air-stats/web-monitor",
+)
+
 oci_load(
     name = "tarball",
     image = ":image",
-    repo_tags = ["att-air-stats/web-monitor:latest"],
+    repo_tags = ["ghcr.io/llarco/att-air-stats/web-monitor:latest"],
 )
 
 filegroup(

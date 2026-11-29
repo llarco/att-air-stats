@@ -1,0 +1,91 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: collector
+  labels:
+    app: collector
+    {{- include "att-air-stats.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: collector
+  template:
+    metadata:
+      labels:
+        app: collector
+        {{- include "att-air-stats.labels" . | nindent 8 }}
+    spec:
+      {{- include "att-air-stats.imagePullSecrets" . | nindent 6 }}
+      containers:
+        - name: collector
+          image: "{{ .Values.collector.image.repository }}:{{ .Values.collector.image.tag }}"
+          imagePullPolicy: {{ .Values.collector.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.collector.port }}
+          env:
+            - name: PORT
+              value: "{{ .Values.collector.port }}"
+            - name: DECO_DESC_URL
+              value: "http://{{ .Values.hostGateway }}:19001{{ .Values.collector.decoDescPath }}"
+            - name: DECO_WEB_URL
+              value: "http://{{ .Values.hostGateway }}:19002"
+            - name: DECO_PASS_PATH
+              value: "/app/secrets/deco.pass"
+            - name: DECO_WEB_INTERVAL
+              value: "{{ .Values.collector.decoWebInterval }}"
+            - name: ATT_MODEM_URL
+              value: "{{ .Values.collector.attModemUrl }}"
+            - name: ATT_PASS_PATH
+              value: "/app/secrets/att-router.pass"
+            - name: SPEEDTEST_INTERVAL
+              value: "{{ .Values.collector.speedtestInterval }}"
+            - name: SPEEDTEST_HOST_URL
+              value: "http://{{ .Values.hostGateway }}:19003/speedtest"
+            - name: SPEEDTEST_INITIAL_DELAY
+              value: "{{ .Values.collector.speedtestInitialDelay }}"
+            - name: CELLULAR_INTERVAL
+              value: "{{ .Values.collector.cellularInterval }}"
+            - name: EXPORT_INTERVAL
+              value: "{{ .Values.collector.exportInterval }}"
+            - name: OTEL_COLLECTOR_ADDR
+              value: "otel-collector:4317"
+          volumeMounts:
+            - name: secrets
+              mountPath: /app/secrets
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+      volumes:
+        - name: secrets
+          secret:
+            secretName: {{ .Values.collector.secretsName }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: collector
+  labels:
+    app: collector
+    {{- include "att-air-stats.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.collector.serviceType }}
+  selector:
+    app: collector
+  ports:
+    - name: http
+      port: {{ .Values.collector.port }}
+      targetPort: http
