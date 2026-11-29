@@ -141,7 +141,7 @@ async fn main() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(8080);
     let thanos_url =
-        env::var("THANOS_URL").unwrap_or_else(|_| "http://thanos-query:9090".to_string());
+        env::var("THANOS_URL").unwrap_or_else(|_| "http://thanos-query:10901".to_string());
     let collector_url =
         env::var("COLLECTOR_URL").unwrap_or_else(|_| "http://collector:8080".to_string());
     let static_dir = PathBuf::from(

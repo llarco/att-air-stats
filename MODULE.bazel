@@ -95,6 +95,12 @@ crate.spec(
     version = "0.13.1",
 )
 crate.spec(
+    package = "tonic",
+    version = "0.12.1",
+    default_features = False,
+    features = ["codegen", "prost", "transport"],
+)
+crate.spec(
     package = "bytes",
     version = "1.9.0",
 )

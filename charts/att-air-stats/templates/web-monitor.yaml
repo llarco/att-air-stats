@@ -28,7 +28,7 @@ spec:
             - name: PORT
               value: "{{ .Values.webMonitor.port }}"
             - name: THANOS_URL
-              value: "http://thanos-query:9090"
+              value: "http://thanos-query:10901"
             - name: COLLECTOR_URL
               value: "http://collector:{{ .Values.collector.port }}"
             - name: STATIC_DIR

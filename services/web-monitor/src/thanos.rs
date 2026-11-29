@@ -1,13 +1,11 @@
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde::Deserialize;
-
-#[derive(Clone)]
-pub struct ThanosClient {
-    base_url: String,
-    http: reqwest::Client,
-}
+use thanos_query_proto::thanos::{
+    query_client::QueryClient, query_range_response, query_response, EngineType,
+    QueryRangeRequest, QueryRequest,
+};
+use tonic::transport::{Channel, Endpoint};
 
 #[derive(Debug, Clone)]
 pub struct InstantSample {
@@ -22,85 +20,80 @@ pub struct RangeSeries {
     pub points: Vec<(i64, f64)>,
 }
 
-#[derive(Deserialize)]
-struct PromResponse<T> {
-    status: String,
-    data: Option<PromData<T>>,
-}
-
-#[derive(Deserialize)]
-struct PromData<T> {
-    result: Vec<T>,
-}
-
-#[derive(Deserialize)]
-struct RawInstant {
-    metric: HashMap<String, String>,
-    value: (f64, String),
-}
-
-#[derive(Deserialize)]
-struct RawRange {
-    metric: HashMap<String, String>,
-    values: Vec<(f64, String)>,
+/// Native gRPC client for Thanos Query (`thanos.Query` on port 10901).
+#[derive(Clone)]
+pub struct ThanosClient {
+    channel: Channel,
 }
 
 impl ThanosClient {
-    pub fn new(base_url: String) -> Self {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .expect("failed to build reqwest client");
-        Self {
-            base_url: base_url.trim_end_matches('/').to_string(),
-            http,
-        }
+    pub fn new(grpc_url: String) -> Self {
+        let addr = grpc_url.trim_end_matches('/').to_string();
+        let endpoint = Endpoint::from_shared(addr)
+            .expect("invalid THANOS_URL gRPC endpoint")
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(15))
+            .tcp_keepalive(Some(Duration::from_secs(30)));
+        let channel = endpoint.connect_lazy();
+        Self { channel }
     }
 
     pub async fn query_instant(&self, expr: &str) -> Result<Vec<InstantSample>, String> {
-        let url = format!(
-            "{}/api/v1/query?query={}",
-            self.base_url,
-            urlencoding::encode(expr)
-        );
-        let resp = self
-            .http
-            .get(&url)
-            .send()
-            .await
-            .map_err(|e| format!("thanos query failed: {e}"))?;
-        let parsed: PromResponse<RawInstant> = resp
-            .json()
-            .await
-            .map_err(|e| format!("thanos JSON parse failed: {e}"))?;
-        if parsed.status != "success" {
-            return Err(format!("thanos query status={}", parsed.status));
-        }
-        let samples = parsed
-            .data
-            .map(|d| d.result)
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
-            .into_iter()
-            .filter_map(|r| {
-                let v = r.value.1.parse::<f64>().ok()?;
-                if v.is_nan() || v.is_infinite() {
-                    return None;
+            .as_secs() as i64;
+
+        let req = QueryRequest {
+            query: expr.to_string(),
+            time_seconds: now,
+            timeout_seconds: 10,
+            max_resolution_seconds: 0,
+            replica_labels: vec!["replica".to_string()],
+            enable_dedup: true,
+            enable_partial_response: true,
+            skip_chunks: false,
+            lookback_delta_seconds: 0,
+            engine: EngineType::Default as i32,
+        };
+
+        let mut client = QueryClient::new(self.channel.clone());
+        let mut stream = client
+            .query(req)
+            .await
+            .map_err(|e| format!("thanos gRPC query failed: {e}"))?
+            .into_inner();
+
+        let mut out = Vec::new();
+        while let Some(msg) = stream
+            .message()
+            .await
+            .map_err(|e| format!("thanos gRPC query stream failed: {e}"))?
+        {
+            if let Some(query_response::Result::Timeseries(ts)) = msg.result {
+                if let Some(sample) = ts.samples.last() {
+                    if sample.value.is_finite() {
+                        let metric: HashMap<String, String> = ts
+                            .labels
+                            .into_iter()
+                            .map(|l| (l.name, l.value))
+                            .collect();
+                        out.push(InstantSample {
+                            metric,
+                            value: sample.value,
+                        });
+                    }
                 }
-                Some(InstantSample {
-                    metric: r.metric,
-                    value: v,
-                })
-            })
-            .collect();
-        Ok(samples)
+            }
+        }
+        Ok(out)
     }
 
     pub async fn query_scalar(&self, expr: &str) -> f64 {
-        self.query_instant(expr)
-            .await
-            .ok()
-            .and_then(|v| v.first().map(|s| s.value))
-            .unwrap_or(0.0)
+        match self.query_instant(expr).await {
+            Ok(v) => v.first().map(|s| s.value).unwrap_or(0.0),
+            Err(_) => 0.0,
+        }
     }
 
     pub async fn query_range(
@@ -110,50 +103,57 @@ impl ThanosClient {
         end: i64,
         step_secs: i64,
     ) -> Result<Vec<RangeSeries>, String> {
-        let url = format!(
-            "{}/api/v1/query_range?query={}&start={}&end={}&step={}",
-            self.base_url,
-            urlencoding::encode(expr),
-            start,
-            end,
-            step_secs
-        );
-        let resp = self
-            .http
-            .get(&url)
-            .send()
+        let max_res = if step_secs >= 3600 {
+            3600
+        } else if step_secs >= 300 {
+            300
+        } else {
+            0
+        };
+
+        let req = QueryRangeRequest {
+            query: expr.to_string(),
+            start_time_seconds: start,
+            end_time_seconds: end,
+            interval_seconds: step_secs,
+            timeout_seconds: 15,
+            max_resolution_seconds: max_res,
+            replica_labels: vec!["replica".to_string()],
+            enable_dedup: true,
+            enable_partial_response: true,
+            skip_chunks: false,
+            lookback_delta_seconds: 0,
+            engine: EngineType::Default as i32,
+        };
+
+        let mut client = QueryClient::new(self.channel.clone());
+        let mut stream = client
+            .query_range(req)
             .await
-            .map_err(|e| format!("thanos range query failed: {e}"))?;
-        let parsed: PromResponse<RawRange> = resp
-            .json()
+            .map_err(|e| format!("thanos gRPC query_range failed: {e}"))?
+            .into_inner();
+
+        let mut out = Vec::new();
+        while let Some(msg) = stream
+            .message()
             .await
-            .map_err(|e| format!("thanos range JSON parse failed: {e}"))?;
-        if parsed.status != "success" {
-            return Err(format!("thanos range status={}", parsed.status));
-        }
-        let out = parsed
-            .data
-            .map(|d| d.result)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|r| {
-                let points = r
-                    .values
+            .map_err(|e| format!("thanos gRPC query_range stream failed: {e}"))?
+        {
+            if let Some(query_range_response::Result::Timeseries(ts)) = msg.result {
+                let metric: HashMap<String, String> = ts
+                    .labels
                     .into_iter()
-                    .filter_map(|(ts, val_s)| {
-                        let v = val_s.parse::<f64>().ok()?;
-                        if v.is_nan() || v.is_infinite() {
-                            return None;
-                        }
-                        Some((ts as i64, v))
-                    })
+                    .map(|l| (l.name, l.value))
                     .collect();
-                RangeSeries {
-                    metric: r.metric,
-                    points,
-                }
-            })
-            .collect();
+                let points: Vec<(i64, f64)> = ts
+                    .samples
+                    .into_iter()
+                    .filter(|s| s.value.is_finite())
+                    .map(|s| (s.timestamp / 1000, s.value))
+                    .collect();
+                out.push(RangeSeries { metric, points });
+            }
+        }
         Ok(out)
     }
 }

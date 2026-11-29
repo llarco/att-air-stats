@@ -1,0 +1,82 @@
+// Wire-compatible subset of Thanos v0.36.1 pkg/api/query/querypb/query.proto
+// (gogo-protobuf Go options omitted; package, service, RPCs, and field numbers are identical).
+syntax = "proto3";
+
+package thanos;
+
+enum EngineType {
+  ENGINE_TYPE_DEFAULT = 0;
+  ENGINE_TYPE_PROMETHEUS = 1;
+  ENGINE_TYPE_THANOS = 2;
+}
+
+message Label {
+  string name = 1;
+  string value = 2;
+}
+
+message Sample {
+  double value = 1;
+  int64 timestamp = 2; // Unix milliseconds
+}
+
+message TimeSeries {
+  repeated Label labels = 1;
+  repeated Sample samples = 2;
+}
+
+message QueryStats {
+  int64 samples_total = 1;
+  int64 peak_samples = 2;
+}
+
+message QueryRequest {
+  string query = 1;
+  int64 time_seconds = 2;
+  int64 timeout_seconds = 3;
+  int64 max_resolution_seconds = 4;
+  repeated string replica_labels = 5;
+  bool enable_dedup = 7;
+  bool enable_partial_response = 8;
+  bool skip_chunks = 10;
+  int64 lookback_delta_seconds = 12;
+  EngineType engine = 13;
+  reserved 6, 9, 11, 14;
+}
+
+message QueryResponse {
+  oneof result {
+    string warnings = 1;
+    TimeSeries timeseries = 2;
+    QueryStats stats = 3;
+  }
+}
+
+message QueryRangeRequest {
+  string query = 1;
+  int64 start_time_seconds = 2;
+  int64 end_time_seconds = 3;
+  int64 interval_seconds = 4;
+  int64 timeout_seconds = 5;
+  int64 max_resolution_seconds = 6;
+  repeated string replica_labels = 7;
+  bool enable_dedup = 9;
+  bool enable_partial_response = 10;
+  bool skip_chunks = 12;
+  int64 lookback_delta_seconds = 14;
+  EngineType engine = 15;
+  reserved 8, 11, 13, 16;
+}
+
+message QueryRangeResponse {
+  oneof result {
+    string warnings = 1;
+    TimeSeries timeseries = 2;
+    QueryStats stats = 3;
+  }
+}
+
+service Query {
+  rpc Query(QueryRequest) returns (stream QueryResponse);
+  rpc QueryRange(QueryRangeRequest) returns (stream QueryRangeResponse);
+}

@@ -10,6 +10,7 @@ rust_binary(
     visibility = ["//visibility:public"],
     deps = [
         "//protos/monitoring/v1:monitoring_rust_proto",
+        "//protos/thanos:thanos_query_rust_proto",
         "@crates//:axum",
         "@crates//:bytes",
         "@crates//:futures",
@@ -18,11 +19,11 @@ rust_binary(
         "@crates//:serde",
         "@crates//:serde_json",
         "@crates//:tokio",
+        "@crates//:tonic",
         "@crates//:tower",
         "@crates//:tower-http",
         "@crates//:tracing",
         "@crates//:tracing-subscriber",
-        "@crates//:urlencoding",
     ],
 )
 
