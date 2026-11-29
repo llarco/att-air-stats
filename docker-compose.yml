@@ -1,0 +1,144 @@
+services:
+  backend:
+    image: att-air-stats/backend:latest
+    container_name: internet-monitor-backend
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=8080
+      - DECO_DESC_URL=${DECO_DESC_URL:-http://host.docker.internal:19001/nkizz/rootDesc.xml}
+      - DECO_WEB_URL=http://host.docker.internal:19002
+      - DECO_PASS_PATH=/app/deco.pass
+      - DECO_WEB_INTERVAL=30s
+      - ATT_MODEM_URL=http://192.168.1.254
+      - ATT_PASS_PATH=/app/att-router.pass
+      - SPEEDTEST_INTERVAL=1h
+      - SPEEDTEST_HOST_URL=http://host.docker.internal:19003/speedtest
+      - SPEEDTEST_INITIAL_DELAY=30s
+      - CELLULAR_INTERVAL=10s
+      - EXPORT_INTERVAL=10s
+      - OTEL_COLLECTOR_ADDR=otel-collector:4317
+    volumes:
+      - /Users/luislarco/att-router.pass:/app/att-router.pass:ro
+      - /Users/luislarco/deco.pass:/app/deco.pass:ro
+    restart: unless-stopped
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.104.0
+    container_name: internet-monitor-otel-collector
+    command: ["--config=/etc/otel-collector-config.yaml"]
+    volumes:
+      - ./otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    container_name: internet-monitor-prometheus
+    ports:
+      - "9090:9090"
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.min-block-duration=2h"
+      - "--storage.tsdb.max-block-duration=2h"
+      - "--storage.tsdb.retention.time=7d"
+      - "--web.enable-lifecycle"
+      - "--web.console.libraries=/usr/share/prometheus/console_libraries"
+      - "--web.console.templates=/usr/share/prometheus/consoles"
+      - "--enable-feature=otlp-write-receiver"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    restart: unless-stopped
+
+  thanos-sidecar:
+    image: quay.io/thanos/thanos:v0.36.1
+    container_name: internet-monitor-thanos-sidecar
+    user: "65534:65534"
+    command:
+      - "sidecar"
+      - "--tsdb.path=/prometheus"
+      - "--prometheus.url=http://prometheus:9090"
+      - "--objstore.config-file=/etc/thanos/objstore.yml"
+      - "--shipper.upload-compacted"
+      - "--grpc-address=0.0.0.0:10901"
+      - "--http-address=0.0.0.0:10902"
+    volumes:
+      - prometheus_data:/prometheus
+      - ./thanos/objstore.yml:/etc/thanos/objstore.yml:ro
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
+  thanos-store:
+    image: quay.io/thanos/thanos:v0.36.1
+    container_name: internet-monitor-thanos-store
+    user: "0:0"
+    command:
+      - "store"
+      - "--data-dir=/var/thanos/store"
+      - "--objstore.config-file=/etc/thanos/objstore.yml"
+      - "--grpc-address=0.0.0.0:10901"
+      - "--http-address=0.0.0.0:10902"
+    volumes:
+      - thanos_store_cache:/var/thanos/store
+      - ./thanos/objstore.yml:/etc/thanos/objstore.yml:ro
+    restart: unless-stopped
+
+  thanos-compactor:
+    image: quay.io/thanos/thanos:v0.36.1
+    container_name: internet-monitor-thanos-compactor
+    user: "0:0"
+    command:
+      - "compact"
+      - "--data-dir=/var/thanos/compact"
+      - "--objstore.config-file=/etc/thanos/objstore.yml"
+      - "--http-address=0.0.0.0:10902"
+      - "--retention.resolution-raw=0d"
+      - "--retention.resolution-5m=0d"
+      - "--retention.resolution-1h=0d"
+      - "--wait"
+      - "--wait-interval=5m"
+    volumes:
+      - thanos_compact_data:/var/thanos/compact
+      - ./thanos/objstore.yml:/etc/thanos/objstore.yml:ro
+    restart: unless-stopped
+
+  thanos-query:
+    image: quay.io/thanos/thanos:v0.36.1
+    container_name: internet-monitor-thanos-query
+    ports:
+      - "19090:9090"
+    command:
+      - "query"
+      - "--http-address=0.0.0.0:9090"
+      - "--grpc-address=0.0.0.0:10901"
+      - "--endpoint=thanos-sidecar:10901"
+      - "--endpoint=thanos-store:10901"
+      - "--query.replica-label=replica"
+      - "--query.auto-downsampling"
+    depends_on:
+      - thanos-sidecar
+      - thanos-store
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.0.0
+    container_name: internet-monitor-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Admin
+    volumes:
+      - ./grafana/provisioning/datasources/datasource.yml:/etc/grafana/provisioning/datasources/datasource.yml:ro
+      - ./grafana/provisioning/dashboards/dashboard.yml:/etc/grafana/provisioning/dashboards/dashboard.yml:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+    depends_on:
+      - thanos-query
+    restart: unless-stopped
+
+volumes:
+  prometheus_data:
+  thanos_store_cache:
+  thanos_compact_data:

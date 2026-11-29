@@ -1,0 +1,25 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+go_library(
+    name = "collector",
+    srcs = [
+        "attair.go",
+        "deco.go",
+        "deco_web.go",
+        "probe.go",
+        "speedtest.go",
+    ],
+    importpath = "github.com/luislarco/att-air-stats/pkg/collector",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@com_github_showwin_speedtest_go//speedtest",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_metric//:metric",
+    ],
+)
+
+go_test(
+    name = "collector_test",
+    srcs = ["deco_web_test.go"],
+    embed = [":collector"],
+)

@@ -1,0 +1,17 @@
+# Bazel convenience symlinks
+/bazel-*
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Local secrets & runtime artifacts
+*.pass
+.env
+minio.env
+thanos/objstore.yml
+*.log
+server_image.tar
+
+# macOS metadata
+.DS_Store

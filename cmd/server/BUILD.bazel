@@ -1,0 +1,51 @@
+load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
+load("@rules_pkg//pkg:pkg.bzl", "pkg_tar")
+
+go_library(
+    name = "server_lib",
+    srcs = ["main.go"],
+    importpath = "github.com/luislarco/att-air-stats/cmd/server",
+    visibility = ["//visibility:private"],
+    deps = [
+        "//pkg/collector",
+        "@io_opentelemetry_go_otel//:go_default_library",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_exporters_otlp_otlpmetric_otlpmetricgrpc//:go_default_library",
+        "@io_opentelemetry_go_otel_sdk//resource",
+        "@io_opentelemetry_go_otel_sdk_metric//:go_default_library",
+    ],
+)
+
+go_binary(
+    name = "server",
+    embed = [":server_lib"],
+    goarch = "amd64",
+    goos = "linux",
+    pure = "on",
+    visibility = ["//visibility:public"],
+)
+
+pkg_tar(
+    name = "server_tar",
+    srcs = [":server"],
+)
+
+oci_image(
+    name = "image",
+    base = "@distroless_static",
+    entrypoint = ["/server"],
+    tars = [":server_tar"],
+)
+
+oci_load(
+    name = "tarball",
+    image = ":image",
+    repo_tags = ["att-air-stats/backend:latest"],
+)
+
+filegroup(
+    name = "tarball_file",
+    srcs = [":tarball"],
+    output_group = "tarball",
+)
