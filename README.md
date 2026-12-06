@@ -1,124 +1,124 @@
 # AT&T Internet Air & TP-Link Deco BE63 Monitor
 
-A full-stack home network & infrastructure observability platform built hermetically with Bazel 8 Bzlmod (`rules_go`, `rules_rust`, `rules_rust_prost`, `aspect_rules_js`, `hermetic_cc_toolchain`, and `rules_oci`):
+A full-stack home network observability application built hermetically with Bazel 8 Bzlmod (`rules_go`, `rules_rust`, `rules_rust_prost`, `aspect_rules_js`, `hermetic_cc_toolchain`, and `rules_oci`):
 
-- **Go Collector (`cmd/collector`)**: Scrapes diagnostics and signal quality metrics from an AT&T Internet Air (CGW450 All-Fi Hub) gateway, TP-Link Deco BE63 mesh network (UPnP IGD + authenticated local Web API + syslog churn), active TCP latency probes, and periodic/on-demand native Ookla speedtests. Exports metrics via OpenTelemetry / Prometheus / Thanos / MinIO.
-- **Rust + React/TypeScript Mobile Web Monitor (`services/web-monitor`)**: Serves a mobile-first (iPhone-friendly) React + TypeScript web UI alongside a **ConnectRPC** API (defined in Protobuf at `//protos/monitoring/v1/monitoring.proto`) on port `80` (`http://<host>`), backed by Thanos Query and an east-west API to `collector` for on-demand speedtests.
-- **Grafana + Thanos + MinIO**: Pre-provisioned Grafana dashboards (`:3000`) and unlimited long-term metrics storage on `/Volumes/LaCie`.
+- **Go Collector (`cmd/collector`)**: Scrapes diagnostics and signal quality metrics from an AT&T Internet Air (CGW450 All-Fi Hub) gateway, TP-Link Deco BE63 mesh network (UPnP IGD + authenticated local Web API + syslog churn), active TCP latency probes, and periodic/on-demand native Ookla speedtests. Exports metrics via OpenTelemetry (OTLP gRPC) and exposes `/metrics` + `POST /api/v1/speedtest/trigger`.
+- **Rust + React/TypeScript Mobile Web Monitor (`services/web-monitor`)**: Serves a mobile-first React + TypeScript web UI alongside a **ConnectRPC** API (defined in Protobuf at `//protos/monitoring/v1/monitoring.proto`), querying **Thanos Query** natively over gRPC and calling `collector` for on-demand speedtests.
+- **Helm Chart (`charts/att-air-stats/`)**: Packages `collector` and `web-monitor` as an OCI Helm chart published to GHCR (`oci://ghcr.io/llarco/charts/att-air-stats`) so any Kubernetes / GitOps (ArgoCD) cluster can deploy and configure it cleanly.
 
 ## Features
 
-- **Mobile-Friendly Web Monitor (`http://<host>`)**: Clean dark-mode iOS/mobile UI displaying overall system health, Speedtest hero with one-tap **Run Speedtest** button, 5G cellular signal quality, active LAN/WAN latency probes, interactive time-series charts (`1H`–`30D`), Deco mesh nodes & searchable clients, and host/Thanos/MinIO telemetry.
-- **Programmatic & On-Demand Speedtests**: Runs periodic native Ookla speedtests (default: 1 hour) and exposes `POST /api/v1/speedtest/trigger` (invoked via `MonitoringService.TriggerSpeedtest` ConnectRPC) for manual runs.
+- **Mobile-Friendly Web Monitor**: Dark-mode responsive UI displaying overall system health, Speedtest hero with one-tap **Run Speedtest** button, 5G cellular signal quality, active LAN/WAN latency probes, interactive time-series charts (`1H`–`30D`), Deco mesh node topology & backhaul utilization, per-device bandwidth & cumulative data history, and cluster/host service health.
+- **Programmatic & On-Demand Speedtests**: Runs periodic Ookla speedtests (default: 1 hour) and exposes `POST /api/v1/speedtest/trigger` (invoked via `MonitoringService.TriggerSpeedtest` ConnectRPC) for manual runs.
 - **AT&T Cellular Signal Diagnostics**: Logs into the AT&T gateway web portal (`192.168.1.254`) using the device's access code, extracting live 5G n77 Band measurements (RSRP, RSRQ, SINR) and network states (RAN Mode, Attach Status, SIM Status).
 - **AT&T WAN Throughput**: Tracks raw packet, byte, drop, and error counters from `/cgi-bin/broadbandstatistics.ha`.
-- **TP-Link Deco BE63 Telemetry**: Scrapes UPnP IGD + authenticated local Web API + syslog churn to track WAN status, router CPU/memory, mesh node backhaul speeds/signal, connected clients, and Wi-Fi disconnects / band switches.
-- **Auto-Provisioned Dashboards**: Prometheus, Thanos, native MinIO, and Grafana containers pre-loaded with Internet & Infrastructure dashboards.
+- **TP-Link Deco BE63 Telemetry**: Scrapes UPnP IGD + authenticated local Web API + syslog churn to track WAN status, router CPU/memory, mesh node backhaul speeds/signal, connected clients, per-device byte counters, and Wi-Fi disconnects / band switches.
 
 ---
 
 ## Directory Structure
 
 ```text
-├── BUILD.bazel              # Root Gazelle configuration
-├── MODULE.bazel             # Bzlmod dependencies (Go, Rust, Prost, Zig CC, JS, OCI)
+├── BUILD.bazel                  # Root Gazelle configuration
+├── MODULE.bazel                 # Bzlmod dependencies (Go, Rust, Prost, Zig CC, JS, OCI)
 ├── platforms/
-│   └── BUILD.bazel          # Cross-compilation platform (//platforms:linux_amd64)
+│   ├── BUILD.bazel              # Cross-compilation platform (//platforms:linux_amd64)
+│   └── transition.bzl           # Bazel transition for host-native oci_push of linux/amd64 images
 ├── protos/
-│   ├── BUILD.bazel          # Custom rust_prost_toolchain
-│   └── monitoring/v1/
-│       └── monitoring.proto # MonitoringService ConnectRPC protobuf schema
+│   ├── BUILD.bazel              # Custom rust_prost_toolchain
+│   ├── monitoring/v1/           # MonitoringService ConnectRPC protobuf schema
+│   └── thanos/                  # Thanos Query Store/Query gRPC protobuf schema
 ├── cmd/
 │   └── collector/
-│       ├── BUILD.bazel      # Go collector binary & OCI image targets
-│       └── main.go          # Collector entrypoint, OTel loops, east-west API
+│       ├── BUILD.bazel          # Go collector binary, OCI image & GHCR oci_push target
+│       └── main.go              # Collector entrypoint, OTel loops, east-west API
 ├── pkg/
-│   └── collector/           # AT&T, Deco UPnP/Web/Syslog, Probes, Speedtest collectors
+│   └── collector/               # AT&T, Deco UPnP/Web/Syslog, Probes, Speedtest collectors
 ├── services/
 │   └── web-monitor/
-│       ├── BUILD.bazel      # Rust binary, tests & OCI image targets
-│       ├── src/             # Axum ConnectRPC + static SPA server (Rust)
-│       └── web/             # Mobile-first React + TypeScript + Connect-ES UI
-├── prometheus/
-│   └── prometheus.yml       # Prometheus scrape targets configuration
+│       ├── BUILD.bazel          # Rust binary, tests, OCI image & GHCR oci_push target
+│       ├── src/                 # Axum ConnectRPC + Thanos gRPC client + static SPA server
+│       └── web/                 # Mobile-first React + TypeScript + Connect-ES UI
+├── charts/
+│   └── att-air-stats/           # Generic Kubernetes Helm chart (collector + web-monitor)
 ├── grafana/
-│   ├── provisioning/        # Auto-provisioning datasources & dashboards config
-│   └── dashboards/          # Pre-built Internet & Infrastructure Grafana dashboards
-├── deco_forwarder.py        # Host-level proxy (Deco UPnP/Web + native Ookla speedtest)
-├── com.att-air-stats.deco-forwarder.plist # macOS launchd daemon configuration
-├── deploy.sh                # Builds linux/amd64 OCI images via Bazel & deploys to joshuatree
-└── docker-compose.yml       # Orchestrates running of the full container stack
+│   └── dashboards/              # Reference Internet Grafana dashboard JSON
+├── publish.sh                   # Tests, builds & pushes OCI images + OCI Helm chart to GHCR
+└── docker-compose.yml           # Local all-in-one Docker Compose stack for development
 ```
 
 ---
 
 ## Prerequisites
 
-- **Bazel 8** (for compilation and OCI packaging)
-- **Docker** and **Docker Compose** (or **Colima** for macOS standalone container running)
-- AT&T Access Code stored at `~/att-router.pass`
-- TP-Link Deco local admin password stored at `~/deco.pass` (optional; enables CPU/memory, mesh node, and connected client telemetry via the Deco local Web API)
+- **Bazel 8** (for hermetic builds, tests, and OCI packaging)
+- **Helm 3/4** (for packaging/pushing the OCI Helm chart)
+- AT&T Access Code file (`ATT_PASS_PATH`, e.g. `./att-router.pass`)
+- TP-Link Deco local admin password file (`DECO_PASS_PATH`, e.g. `./deco.pass`, optional)
 
 ---
 
 ## Development
 
-### 1. Build project locally
+### 1. Build & test
 ```bash
 bazel build //...
+bazel test //pkg/... //services/web-monitor:web_monitor_test //services/web-monitor/web:typecheck_test
 ```
 
 ### 2. Run the Go collector locally
-Make sure `~/att-router.pass` is present.
 ```bash
-bazel run //cmd/collector:collector
+ATT_PASS_PATH=~/att-router.pass DECO_PASS_PATH=~/deco.pass bazel run //cmd/collector:collector
 ```
 *Metrics are served at: [http://localhost:8080/metrics](http://localhost:8080/metrics)*
 
-### 3. Build & test the Rust + React web monitor
-```bash
-bazel test //pkg/... //services/web-monitor:web_monitor_test
-bazel build --platforms=//platforms:linux_amd64 //cmd/collector:tarball_file //services/web-monitor:tarball_file
-```
-
-### 4. Generate or update Bazel BUILD files
+### 3. Generate or update Bazel BUILD files
 If you add new Go source files or imports:
 ```bash
 bazel run //:gazelle
-```
-
-### 5. Tidy Go dependencies
-```bash
 bazel run @rules_go//go -- mod tidy
 ```
 
 ---
 
-## Production Deployment (`joshuatree` via GHCR + Colima Kubernetes + Helm)
+## Publishing Releases (GHCR OCI Images + OCI Helm Chart)
 
-OCI images (`linux/amd64`) are built hermetically with Bazel `rules_oci` and pushed directly to **GitHub Container Registry (`ghcr.io/llarco/att-air-stats/{collector,web-monitor}`)** — no `scp` of image tarballs required. The stack runs on **Colima Kubernetes (`k3s`)** on `joshuatree` and is deployed via the Helm chart in [`charts/att-air-stats/`](charts/att-air-stats/).
+Authenticate Docker/Helm with GHCR once (`docker login ghcr.io -u <github-user>`), then publish a versioned release:
 
-### Long-Term Storage (Thanos + Native MinIO on `/Volumes/LaCie`)
-- **Prometheus** retains 7 days locally (`2h` blocks) alongside **Thanos Sidecar** in the same pod/PVC, uploading 2-hour TSDB blocks to **MinIO** (`bucket: thanos`).
-- **MinIO** runs natively on `joshuatree` via macOS `launchd` (`com.att-air-stats.minio.plist`) backed directly by `/Volumes/LaCie/att-air-stats/minio`, with credentials auto-generated at `~/minio.env`.
-  - MinIO S3 API: `http://<host>:9000`
-  - MinIO Web Console: `http://<host>:9001`
-- **Thanos Compactor** compacts blocks and builds **5m** and **1h** downsampled resolutions with unlimited retention (`0d`).
-- **Thanos Store Gateway** serves historical S3 blocks; **Thanos Query** (`http://<host>:19090`) merges live Prometheus + historical S3 data with auto-downsampling and backs both Grafana (`http://<host>:3000`) and the mobile Web Monitor (`http://<host>`).
-
-### Deploy a new version
-Authenticate Docker with GHCR once (`docker login ghcr.io -u llarco`), then run:
 ```bash
-./deploy-helm.sh v0.1.0   # omit tag to use the current git short SHA
+./publish.sh 0.3.0
 ```
 
-This script will:
-1. Build and push `linux/amd64` images directly to GHCR via `bazel run //cmd/collector:push` and `bazel run //services/web-monitor:push`.
-2. Sync the Helm chart, Grafana dashboards, and `deco_forwarder.py` to `joshuatree`.
-3. Update Kubernetes Secrets (`att-air-secrets`, `thanos-objstore`) and the `grafana-dashboards` ConfigMap in namespace `monitoring`.
-4. Run `helm upgrade --install att-air-stats ./charts/att-air-stats --namespace monitoring --wait`.
+`publish.sh` will:
+1. Run Go, Rust, and TypeScript tests via Bazel.
+2. Cross-compile `linux/amd64` OCI images hermetically with Bazel `rules_oci` and push them to:
+   - `ghcr.io/llarco/att-air-stats/collector:v<version>` (and `:latest`)
+   - `ghcr.io/llarco/att-air-stats/web-monitor:v<version>` (and `:latest`)
+3. Package [`charts/att-air-stats/`](charts/att-air-stats/) with matching `version` / `appVersion` and push it to:
+   - `oci://ghcr.io/llarco/charts/att-air-stats:<version>`
 
-*(Legacy Docker Compose deployment is still preserved in `docker-compose.yml` and `deploy.sh`.)*
+---
+
+## Deploying to Kubernetes (Helm / ArgoCD)
+
+The Helm chart deploys `collector` and `web-monitor` into any Kubernetes cluster that already runs an OpenTelemetry Collector + Prometheus/Thanos stack.
+
+### Direct Helm install
+```bash
+kubectl create namespace monitoring
+kubectl -n monitoring create secret generic att-air-secrets \
+  --from-file=att-router.pass=./att-router.pass \
+  --from-file=deco.pass=./deco.pass
+
+helm upgrade --install att-air-stats oci://ghcr.io/llarco/charts/att-air-stats \
+  --version 0.3.0 \
+  --namespace monitoring \
+  --set collector.env.otelCollectorAddr=otel-collector:4317 \
+  --set webMonitor.env.thanosUrl=http://thanos-query:10901
+```
+
+### GitOps (ArgoCD)
+Point an ArgoCD `Application` directly at `repoURL: ghcr.io/llarco/charts`, `chart: att-air-stats`, `targetRevision: "0.3.0"` with your cluster-specific values (secret name, endpoints, and `webMonitor.service` exposure).
 
 ---
 
@@ -144,9 +144,9 @@ This script will:
 
 ### TP-Link Deco BE63
 - **UPnP IGD (no auth):**
-  - `deco_wan_online`: `1` if Deco WAN interface is connected (also exposed as `google_wifi_wan_online` for compatibility).
-  - `deco_wan_link`: `1` if physical WAN Ethernet link is Up (also exposed as `google_wifi_wan_link`).
-  - `deco_uptime_seconds`: Deco router uptime (also exposed as `google_wifi_uptime_seconds`).
+  - `deco_wan_online`: `1` if Deco WAN interface is connected.
+  - `deco_wan_link`: `1` if physical WAN Ethernet link is Up.
+  - `deco_uptime_seconds`: Deco router uptime.
   - `deco_wan_rx_bytes`/`deco_wan_tx_bytes`: Cumulative bytes received and sent.
   - `deco_wan_rx_packets`/`deco_wan_tx_packets`: Cumulative packets received and sent.
   - `deco_wan_external_ip_info`: External WAN IP address info metric (`ip` label).
@@ -154,7 +154,7 @@ This script will:
   - `deco_wan_has_error`: `1` if `LastConnectionError` is not `ERROR_NONE`.
   - `deco_upnp_port_mappings`: Number of active UPnP port forwarding mappings.
   - `deco_scrape_success`: `1` if the UPnP scrape was successful.
-- **Local Web API (requires `~/deco.pass`):**
+- **Local Web API (requires `DECO_PASS_PATH`):**
   - `deco_web_scrape_success`: `1` if the authenticated Web API scrape succeeded.
   - `deco_cpu_usage_percent` / `deco_memory_usage_percent`: Main Deco CPU & RAM utilization (0–100%).
   - `deco_mesh_nodes_total` / `deco_mesh_nodes_online`: Total and online Deco mesh node counts.
@@ -164,3 +164,4 @@ This script will:
   - `deco_clients_by_connection`: Online clients grouped by `connection` (`Wired`, `2.4GHz`, `5GHz`, `6GHz`, `MLO`).
   - `deco_clients_total_down_kbps` / `deco_clients_total_up_kbps`: Aggregate real-time client download/upload rate.
   - `deco_client_online`, `deco_client_down_kbps`, `deco_client_up_kbps`: Per-client status and real-time bandwidth.
+  - `deco_client_rx_bytes_total`, `deco_client_tx_bytes_total`: Integrated cumulative per-client data counters.

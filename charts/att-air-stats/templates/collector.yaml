@@ -30,9 +30,9 @@ spec:
             - name: PORT
               value: "{{ .Values.collector.port }}"
             - name: DECO_DESC_URL
-              value: "http://{{ .Values.hostGateway }}:19001{{ .Values.collector.decoDescPath }}"
+              value: "{{ .Values.collector.decoDescUrl }}"
             - name: DECO_WEB_URL
-              value: "http://{{ .Values.hostGateway }}:19002"
+              value: "{{ .Values.collector.decoWebUrl }}"
             - name: DECO_PASS_PATH
               value: "/app/secrets/deco.pass"
             - name: DECO_WEB_INTERVAL
@@ -43,8 +43,10 @@ spec:
               value: "/app/secrets/att-router.pass"
             - name: SPEEDTEST_INTERVAL
               value: "{{ .Values.collector.speedtestInterval }}"
+            {{- if .Values.collector.speedtestHostUrl }}
             - name: SPEEDTEST_HOST_URL
-              value: "http://{{ .Values.hostGateway }}:19003/speedtest"
+              value: "{{ .Values.collector.speedtestHostUrl }}"
+            {{- end }}
             - name: SPEEDTEST_INITIAL_DELAY
               value: "{{ .Values.collector.speedtestInitialDelay }}"
             - name: CELLULAR_INTERVAL
@@ -52,7 +54,7 @@ spec:
             - name: EXPORT_INTERVAL
               value: "{{ .Values.collector.exportInterval }}"
             - name: OTEL_COLLECTOR_ADDR
-              value: "otel-collector:4317"
+              value: "{{ .Values.collector.otelCollectorAddr }}"
           volumeMounts:
             - name: secrets
               mountPath: /app/secrets

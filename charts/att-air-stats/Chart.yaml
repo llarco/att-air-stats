@@ -1,6 +1,6 @@
 apiVersion: v2
 name: att-air-stats
-description: Home 5G (AT&T Internet Air), Deco BE63 Mesh, and joshuatree observability stack
+description: AT&T Internet Air & TP-Link Deco BE63 metrics collector and mobile ConnectRPC web monitor
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
+version: 0.3.0
+appVersion: "0.3.0"

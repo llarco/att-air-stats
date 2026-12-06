@@ -1,78 +1,41 @@
-# Default values for att-air-stats.
-# Override image tags on release:
-#   helm upgrade --install att-air-stats ./charts/att-air-stats \
-#     -n monitoring --create-namespace \
-#     --set collector.image.tag=v0.1.0 --set webMonitor.image.tag=v0.1.0
+# Generic values for att-air-stats application chart (collector + web-monitor).
+# Deploy alongside an OpenTelemetry Collector + Prometheus/Thanos Query stack.
 
-# Hostname/IP reachable from inside Colima k3s pods for native macOS host services
-# (deco_forwarder on 19001-19003, MinIO on 9000, node_exporter on 9100).
-# Colima/Lima always maps the macOS host gateway to 192.168.5.2.
-hostGateway: "192.168.5.2"
-
-# Optional imagePullSecrets if GHCR packages are kept private.
 imagePullSecrets: []
 
 collector:
   image:
     repository: ghcr.io/llarco/att-air-stats/collector
-    tag: "latest"
-    pullPolicy: Always
+    tag: "v0.3.0"
+    pullPolicy: IfNotPresent
   port: 8080
-  serviceType: LoadBalancer
-  decoDescPath: "/nkizz/rootDesc.xml"
+  serviceType: ClusterIP
+  decoDescUrl: "http://192.168.68.1:1900/rootDesc.xml"
+  decoWebUrl: "http://192.168.68.1"
   decoWebInterval: "30s"
   attModemUrl: "http://192.168.1.254"
+  speedtestHostUrl: ""
   speedtestInterval: "1h"
   speedtestInitialDelay: "30s"
   cellularInterval: "10s"
   exportInterval: "10s"
+  otelCollectorAddr: "otel-collector:4317"
+  # Kubernetes Secret containing keys `att-router.pass` and `deco.pass`
   secretsName: "att-air-secrets"
 
 webMonitor:
   image:
     repository: ghcr.io/llarco/att-air-stats/web-monitor
-    tag: "latest"
-    pullPolicy: Always
+    tag: "v0.3.0"
+    pullPolicy: IfNotPresent
   replicas: 1
   port: 8080
   externalPort: 80
   serviceType: LoadBalancer
+  # Thanos Query native gRPC endpoint
+  thanosUrl: "http://thanos-query:10901"
   rustLog: "info"
   ingress:
     enabled: false
-    className: "traefik"
-    host: "" # Match any host (mDNS hostname, LAN IP, VPN IP)
-
-otelCollector:
-  image:
-    repository: otel/opentelemetry-collector-contrib
-    tag: "0.104.0"
-
-prometheus:
-  image:
-    repository: prom/prometheus
-    tag: "v2.53.0"
-  retention: "7d"
-  storageSize: "10Gi"
-  serviceType: LoadBalancer
-
-thanos:
-  image:
-    repository: quay.io/thanos/thanos
-    tag: "v0.36.1"
-  objstoreSecretName: "thanos-objstore"
-  store:
-    storageSize: "5Gi"
-  compactor:
-    storageSize: "5Gi"
-  query:
-    serviceType: LoadBalancer
-    externalPort: 19090
-
-grafana:
-  image:
-    repository: grafana/grafana
-    tag: "11.0.0"
-  serviceType: LoadBalancer
-  port: 3000
-  dashboardsConfigMapName: "grafana-dashboards"
+    className: ""
+    host: ""

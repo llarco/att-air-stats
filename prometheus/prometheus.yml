@@ -2,7 +2,7 @@ global:
   scrape_interval: 15s
   evaluation_interval: 15s
   external_labels:
-    cluster: joshuatree
+    cluster: homelab
     replica: '0'
 
 storage:
@@ -26,28 +26,28 @@ scrape_configs:
     static_configs:
       - targets: ['host.docker.internal:9100']
         labels:
-          host: 'joshuatree'
+          host: 'local'
 
   - job_name: 'minio-cluster'
     metrics_path: /minio/v2/metrics/cluster
     static_configs:
       - targets: ['host.docker.internal:9000']
         labels:
-          host: 'joshuatree'
+          host: 'local'
 
   - job_name: 'minio-node'
     metrics_path: /minio/v2/metrics/node
     static_configs:
       - targets: ['host.docker.internal:9000']
         labels:
-          host: 'joshuatree'
+          host: 'local'
 
   - job_name: 'minio-bucket'
     metrics_path: /minio/v2/metrics/bucket
     static_configs:
       - targets: ['host.docker.internal:9000']
         labels:
-          host: 'joshuatree'
+          host: 'local'
 
   - job_name: 'otel-collector'
     static_configs:

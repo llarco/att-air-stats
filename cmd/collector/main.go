@@ -64,9 +64,9 @@ func main() {
 	port := getEnv("PORT", "8080")
 	decoDescURL := getEnv("DECO_DESC_URL", "http://192.168.68.1:1900/nkizz/rootDesc.xml")
 	decoWebURL := getEnv("DECO_WEB_URL", "http://192.168.68.1")
-	decoPassPath := getEnv("DECO_PASS_PATH", "/Users/luislarco/deco.pass")
+	decoPassPath := getEnv("DECO_PASS_PATH", "./deco.pass")
 	attModemURL := getEnv("ATT_MODEM_URL", "http://192.168.1.254")
-	attPassPath := getEnv("ATT_PASS_PATH", "/Users/luislarco/att-router.pass")
+	attPassPath := getEnv("ATT_PASS_PATH", "./att-router.pass")
 	otelCollectorAddr := getEnv("OTEL_COLLECTOR_ADDR", "otel-collector:4317")
 
 	speedtestIntervalStr := getEnv("SPEEDTEST_INTERVAL", "5m")

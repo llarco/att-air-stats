@@ -19,8 +19,8 @@ services:
       - EXPORT_INTERVAL=10s
       - OTEL_COLLECTOR_ADDR=otel-collector:4317
     volumes:
-      - /Users/luislarco/att-router.pass:/app/att-router.pass:ro
-      - /Users/luislarco/deco.pass:/app/deco.pass:ro
+      - ${ATT_PASS_FILE:-./att-router.pass}:/app/att-router.pass:ro
+      - ${DECO_PASS_FILE:-./deco.pass}:/app/deco.pass:ro
     restart: unless-stopped
 
   web-monitor:
