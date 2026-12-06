@@ -12,6 +12,9 @@ service MonitoringService {
   // Returns connected and recent Deco clients with live speeds and 1-hour stability counts.
   rpc GetClients(GetClientsRequest) returns (GetClientsResponse);
 
+  // Returns bandwidth, data usage, and stability history over time for a single client.
+  rpc GetClientHistory(GetClientHistoryRequest) returns (GetClientHistoryResponse);
+
   // Manually triggers an on-demand speedtest on the collector service via east-west API.
   rpc TriggerSpeedtest(TriggerSpeedtestRequest) returns (TriggerSpeedtestResponse);
 }
@@ -259,10 +262,32 @@ message ConnectedClient {
   double up_kbps = 8;
   double disconnects_1h = 9;
   double band_switches_1h = 10;
+  double down_bytes_24h = 11;
+  double up_bytes_24h = 12;
 }
 
 message GetClientsResponse {
   repeated ConnectedClient clients = 1;
+}
+
+message GetClientHistoryRequest {
+  string mac = 1;
+  TimeRange range = 2;
+}
+
+message GetClientHistoryResponse {
+  ConnectedClient client = 1;
+  double total_download_bytes = 2;
+  double total_upload_bytes = 3;
+  double avg_down_kbps = 4;
+  double avg_up_kbps = 5;
+  double peak_down_kbps = 6;
+  double peak_up_kbps = 7;
+  double uptime_percent = 8;
+  double disconnects_in_range = 9;
+  double band_switches_in_range = 10;
+  repeated MetricSeries bandwidth_series = 11;
+  repeated MetricSeries data_usage_series = 12;
 }
 
 message TriggerSpeedtestRequest {}

@@ -39,9 +39,9 @@ export function fmtRelativeTime(unixSec: bigint | number): string {
 }
 
 export function fmtKbps(kbps: number): string {
-  if (!Number.isFinite(kbps) || kbps <= 0) return "0 KB/s";
-  if (kbps >= 1024) return `${(kbps / 1024).toFixed(1)} MB/s`;
-  return `${kbps.toFixed(0)} KB/s`;
+  if (!Number.isFinite(kbps) || kbps <= 0) return "0 Kbps";
+  if (kbps >= 1000) return `${(kbps / 1000).toFixed(kbps >= 10000 ? 1 : 2)} Mbps`;
+  return `${kbps.toFixed(0)} Kbps`;
 }
 
 export function rsrpQuality(rsrp: number): { label: string; color: string } {

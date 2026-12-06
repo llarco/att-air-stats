@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
+import http.client
 import http.server
 import json
+import re
 import socket
 import subprocess
 import sys
@@ -8,21 +10,142 @@ import threading
 import time
 
 DECO_HOST = "192.168.68.1"
+DECO_UPNP_PORT = 1900
 LISTEN_HOST = "0.0.0.0"
+UPNP_PROXY_PORT = 19001
 SPEEDTEST_PORT = 19003
 SPEEDTEST_BIN = "/usr/local/bin/speedtest"
 
-# (local_listen_port, deco_target_port, label)
+# Raw TCP forwards: (local_listen_port, deco_target_port, label)
 FORWARDS = [
-    (19001, 1900, "UPnP"),
     (19002, 80, "WebAPI"),
 ]
 
 _speedtest_lock = threading.Lock()
+_upnp_lock = threading.Lock()
+_upnp_prefix = ""
 
 
 def log(msg):
     print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {msg}", flush=True)
+
+
+def discover_upnp_prefix(force=False):
+    """Discover Deco MiniUPnPd's current random URL prefix (e.g. '/ywish') via SSDP."""
+    global _upnp_prefix
+    with _upnp_lock:
+        if _upnp_prefix and not force:
+            return _upnp_prefix
+        msg = (
+            "M-SEARCH * HTTP/1.1\r\n"
+            "HOST: 239.255.255.250:1900\r\n"
+            'MAN: "ssdp:discover"\r\n'
+            "MX: 2\r\n"
+            "ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n"
+            "\r\n"
+        )
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(2.0)
+        try:
+            s.sendto(msg.encode(), (DECO_HOST, DECO_UPNP_PORT))
+            data, _ = s.recvfrom(4096)
+            m = re.search(r"LOCATION:\s*http://[^/]+(/[^\r\n]+)", data.decode(errors="ignore"), re.I)
+            if m:
+                loc_path = m.group(1).strip()
+                # e.g. /ywish/rootDesc.xml -> /ywish
+                prefix = loc_path.rsplit("/", 1)[0]
+                if prefix != _upnp_prefix:
+                    log(f"[UPnP] Auto-discovered Deco UPnP prefix: {prefix} (from {loc_path})")
+                _upnp_prefix = prefix
+        except Exception as e:
+            log(f"[UPnP] SSDP discovery error: {e}")
+        finally:
+            s.close()
+        return _upnp_prefix
+
+
+def rewrite_upnp_path(req_path, prefix):
+    """Map any stale '/<old>/...' path onto Deco's live UPnP prefix."""
+    if not prefix:
+        return req_path
+    if req_path.startswith(prefix + "/"):
+        return req_path
+    # Replace first path segment (e.g. /nkizz/rootDesc.xml -> /ywish/rootDesc.xml)
+    parts = req_path.lstrip("/").split("/", 1)
+    if len(parts) == 2:
+        return f"{prefix}/{parts[1]}"
+    return f"{prefix}/{parts[0]}"
+
+
+class UPnPProxyHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format, *args):
+        pass
+
+    def _proxy(self):
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        body = self.rfile.read(length) if length > 0 else b""
+
+        prefix = discover_upnp_prefix(force=False)
+        target_path = rewrite_upnp_path(self.path, prefix)
+
+        status, resp_headers, resp_body = self._forward_once(target_path, body)
+        if status == 404:
+            # Deco may have rotated its MiniUPnPd random prefix; re-discover and retry once.
+            new_prefix = discover_upnp_prefix(force=True)
+            retry_path = rewrite_upnp_path(self.path, new_prefix)
+            if retry_path != target_path:
+                status, resp_headers, resp_body = self._forward_once(retry_path, body)
+
+        self.send_response(status)
+        for k, v in resp_headers:
+            kl = k.lower()
+            if kl in ("transfer-encoding", "connection", "content-length"):
+                continue
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(resp_body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        if resp_body:
+            self.wfile.write(resp_body)
+
+    def _forward_once(self, target_path, body):
+        conn = http.client.HTTPConnection(DECO_HOST, DECO_UPNP_PORT, timeout=5.0)
+        try:
+            fwd_headers = {"Host": f"{DECO_HOST}:{DECO_UPNP_PORT}", "Connection": "close"}
+            for k, v in self.headers.items():
+                kl = k.lower()
+                if kl in ("host", "connection", "content-length", "transfer-encoding"):
+                    continue
+                fwd_headers[k] = v
+            if body:
+                fwd_headers["Content-Length"] = str(len(body))
+            conn.request(self.command, target_path, body=body if body else None, headers=fwd_headers)
+            resp = conn.getresponse()
+            data = resp.read()
+            return resp.status, resp.getheaders(), data
+        except Exception as e:
+            log(f"[UPnP] Forward {self.command} {target_path} failed: {e}")
+            return 502, [("Content-Type", "text/plain")], f"UPnP forward error: {e}\n".encode()
+        finally:
+            conn.close()
+
+    def do_GET(self):
+        self._proxy()
+
+    def do_POST(self):
+        self._proxy()
+
+
+def run_upnp_proxy():
+    class ReusableTCPServer(http.server.ThreadingHTTPServer):
+        allow_reuse_address = True
+
+    discover_upnp_prefix(force=True)
+    srv = ReusableTCPServer((LISTEN_HOST, UPNP_PROXY_PORT), UPnPProxyHandler)
+    log(f"[UPnP] Auto-discovering UPnP proxy listening on {LISTEN_HOST}:{UPNP_PROXY_PORT} -> {DECO_HOST}:{DECO_UPNP_PORT}")
+    srv.serve_forever()
 
 
 def pipe(src, dst):
@@ -179,6 +302,11 @@ def run_speedtest_server():
 
 def main():
     threads = []
+
+    upnp = threading.Thread(target=run_upnp_proxy, daemon=True)
+    upnp.start()
+    threads.append(upnp)
+
     for listen_port, target_port, label in FORWARDS:
         t = threading.Thread(target=run_listener, args=(listen_port, target_port, label), daemon=True)
         t.start()

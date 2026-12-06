@@ -58,6 +58,8 @@ type DecoWebCollector struct {
 
 	// Client transition & Deco syslog stability counters
 	prevClients          map[string]DecoClient
+	lastClientSampleAt   time.Time
+	clientBytes          map[string]*clientByteState
 	clientDisconnects    float64
 	clientReconnects     float64
 	clientBandChanges    float64
@@ -78,6 +80,13 @@ type clientFlapState struct {
 	MAC    string
 	Reason string
 	Count  float64
+}
+
+type clientByteState struct {
+	Name    string
+	MAC     string
+	RxBytes float64
+	TxBytes float64
 }
 
 type DecoMeshNode struct {
@@ -123,6 +132,7 @@ func NewDecoWebCollector(baseURL, passwordPath string) *DecoWebCollector {
 			Timeout: 6 * time.Second,
 		},
 		prevClients: make(map[string]DecoClient),
+		clientBytes: make(map[string]*clientByteState),
 		clientFlaps: make(map[string]*clientFlapState),
 		seenSyslog:  make(map[string]struct{}),
 	}
@@ -772,9 +782,9 @@ func (c *DecoWebCollector) scrapeOnce(ctx context.Context) {
 			}
 		}
 		nodes[i].ClientsOnline = onlineCount
-		// Deco reports client speeds in KB/s; convert to Mbps (1 KB/s = 0.008 Mbps).
-		nodes[i].TrafficDownMbps = downKBps * 8.0 / 1000.0
-		nodes[i].TrafficUpMbps = upKBps * 8.0 / 1000.0
+		// Deco reports client speeds in Kbps (1000 bits/s); convert to Mbps.
+		nodes[i].TrafficDownMbps = downKBps / 1000.0
+		nodes[i].TrafficUpMbps = upKBps / 1000.0
 
 		if !strings.EqualFold(nodes[i].Role, "master") {
 			var capMbps float64
@@ -887,6 +897,7 @@ func (c *DecoWebCollector) scrapeOnce(ctx context.Context) {
 		c.memPercent = memPct
 		c.nodes = nodes
 		c.updateClientTransitionsLocked(clients)
+		c.updateClientBytesLocked(clients, time.Now())
 		c.clients = clients
 		c.wanIPv4 = wanIP
 		c.wanGateway = wanGW
@@ -956,6 +967,53 @@ func (c *DecoWebCollector) incClientFlapLocked(cl DecoClient, reason string) {
 		st.Name = cl.Name
 	}
 	st.Count++
+}
+
+func (c *DecoWebCollector) updateClientBytesLocked(current []DecoClient, now time.Time) {
+	if c.lastClientSampleAt.IsZero() {
+		c.lastClientSampleAt = now
+		for _, cl := range current {
+			if cl.MAC == "" {
+				continue
+			}
+			if _, ok := c.clientBytes[cl.MAC]; !ok {
+				c.clientBytes[cl.MAC] = &clientByteState{Name: cl.Name, MAC: cl.MAC}
+			}
+		}
+		return
+	}
+
+	dt := now.Sub(c.lastClientSampleAt).Seconds()
+	c.lastClientSampleAt = now
+	if dt <= 0 {
+		return
+	}
+	if dt > 120 {
+		dt = 120
+	}
+
+	// Deco client speeds are in Kbps (1 Kbps = 125 bytes/s).
+	for _, cl := range current {
+		if cl.MAC == "" {
+			continue
+		}
+		st, ok := c.clientBytes[cl.MAC]
+		if !ok {
+			st = &clientByteState{Name: cl.Name, MAC: cl.MAC}
+			c.clientBytes[cl.MAC] = st
+		}
+		if cl.Name != "" {
+			st.Name = cl.Name
+		}
+		if cl.Online {
+			if cl.DownKbps > 0 {
+				st.RxBytes += cl.DownKbps * 125.0 * dt
+			}
+			if cl.UpKbps > 0 {
+				st.TxBytes += cl.UpKbps * 125.0 * dt
+			}
+		}
+	}
 }
 
 func (c *DecoWebCollector) processSyslogLines(lines []string) {
@@ -1229,6 +1287,20 @@ func (c *DecoWebCollector) RegisterMetrics(meter metric.Meter) error {
 	if err != nil {
 		return err
 	}
+	clientRxBytesCounter, err := meter.Float64ObservableCounter(
+		"deco_client_rx_bytes_total",
+		metric.WithDescription("Estimated cumulative bytes downloaded per client (integrated from Deco real-time Kbps)"),
+	)
+	if err != nil {
+		return err
+	}
+	clientTxBytesCounter, err := meter.Float64ObservableCounter(
+		"deco_client_tx_bytes_total",
+		metric.WithDescription("Estimated cumulative bytes uploaded per client (integrated from Deco real-time Kbps)"),
+	)
+	if err != nil {
+		return err
+	}
 
 	// Client transition & Deco syslog stability counters (exposed as monotonic gauges/counters)
 	clientDisconnectsCounter, err := meter.Float64ObservableCounter(
@@ -1436,6 +1508,14 @@ func (c *DecoWebCollector) RegisterMetrics(meter metric.Meter) error {
 				attribute.String("reason", fl.Reason),
 			))
 		}
+		for _, bs := range c.clientBytes {
+			byteAttrs := metric.WithAttributes(
+				attribute.String("name", bs.Name),
+				attribute.String("mac", bs.MAC),
+			)
+			obs.ObserveFloat64(clientRxBytesCounter, bs.RxBytes, byteAttrs)
+			obs.ObserveFloat64(clientTxBytesCounter, bs.TxBytes, byteAttrs)
+		}
 		obs.ObserveFloat64(syslogAssocCounter, c.syslogClientAssoc)
 		obs.ObserveFloat64(syslogDisconnCounter, c.syslogClientDisconn)
 		obs.ObserveFloat64(syslogDHCPCounter, c.syslogDHCPAcks)
@@ -1451,6 +1531,7 @@ func (c *DecoWebCollector) RegisterMetrics(meter metric.Meter) error {
 		nodeClientsOnlineGauge, nodeTrafficDownGauge, nodeTrafficUpGauge, nodeBackhaulUtilGauge,
 		clientsOnlineGauge, clientsTotalGauge, clientsByConnGauge,
 		totalDownGauge, totalUpGauge, clientDownGauge, clientUpGauge, clientOnlineGauge,
+		clientRxBytesCounter, clientTxBytesCounter,
 		clientDisconnectsCounter, clientReconnectsCounter, clientBandChangesCounter, clientFlapsCounter,
 		syslogAssocCounter, syslogDisconnCounter, syslogDHCPCounter, syslogARPCounter, syslogWANErrCounter, syslogSuccessGauge,
 	)

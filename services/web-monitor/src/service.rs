@@ -3,11 +3,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use monitoring_proto::monitoring::v1::{
     BackhaulLink, BandCount, CellularSnapshot, ClientFlap, CollectorStatus, ConnectedClient,
-    DataPoint, DecoSnapshot, GetClientsRequest, GetClientsResponse, GetOverviewRequest,
-    GetOverviewResponse, GetTimeSeriesRequest, GetTimeSeriesResponse, HealthSummary, HostSnapshot,
-    MeshNode, MetricSeries, NetworkHealthSnapshot, ProbeStatus, SeriesCategory, ServiceTarget,
-    SpeedtestSnapshot, StorageSnapshot, TimeRange, TriggerSpeedtestRequest,
-    TriggerSpeedtestResponse,
+    DataPoint, DecoSnapshot, GetClientHistoryRequest, GetClientHistoryResponse, GetClientsRequest,
+    GetClientsResponse, GetOverviewRequest, GetOverviewResponse, GetTimeSeriesRequest,
+    GetTimeSeriesResponse, HealthSummary, HostSnapshot, MeshNode, MetricSeries,
+    NetworkHealthSnapshot, ProbeStatus, SeriesCategory, ServiceTarget, SpeedtestSnapshot,
+    StorageSnapshot, TimeRange, TriggerSpeedtestRequest, TriggerSpeedtestResponse,
 };
 use serde::Deserialize;
 
@@ -931,7 +931,7 @@ impl MonitoringServiceImpl {
         &self,
         req: GetClientsRequest,
     ) -> Result<GetClientsResponse, ConnectError> {
-        let (online_res, down_res, up_res, disc_res, band_res) = tokio::join!(
+        let (online_res, down_res, up_res, disc_res, band_res, down24_res, up24_res) = tokio::join!(
             self.thanos.query_instant("deco_client_online"),
             self.thanos.query_instant("deco_client_down_kbps"),
             self.thanos.query_instant("deco_client_up_kbps"),
@@ -940,6 +940,13 @@ impl MonitoringServiceImpl {
             ),
             self.thanos.query_instant(
                 r#"round(increase(deco_client_flaps_total{reason="band_change"}[1h]))"#
+            ),
+            // Deco speeds are Kbps (1 Kbps = 125 bytes/s); 1m subquery integrates cleanly across any scrape interval
+            self.thanos.query_instant(
+                "sum by (mac) (sum_over_time(deco_client_down_kbps[24h:1m]) * 60 * 125)"
+            ),
+            self.thanos.query_instant(
+                "sum by (mac) (sum_over_time(deco_client_up_kbps[24h:1m]) * 60 * 125)"
             ),
         );
 
@@ -965,6 +972,18 @@ impl MonitoringServiceImpl {
         for s in band_res.unwrap_or_default() {
             if let Some(mac) = s.metric.get("mac") {
                 band_map.insert(mac.clone(), s.value);
+            }
+        }
+        let mut down24_map: HashMap<String, f64> = HashMap::new();
+        for s in down24_res.unwrap_or_default() {
+            if let Some(mac) = s.metric.get("mac") {
+                down24_map.insert(mac.clone(), s.value);
+            }
+        }
+        let mut up24_map: HashMap<String, f64> = HashMap::new();
+        for s in up24_res.unwrap_or_default() {
+            if let Some(mac) = s.metric.get("mac") {
+                up24_map.insert(mac.clone(), s.value);
             }
         }
 
@@ -1000,6 +1019,8 @@ impl MonitoringServiceImpl {
                 },
                 disconnects_1h: disc_map.get(&mac).copied().unwrap_or(0.0),
                 band_switches_1h: band_map.get(&mac).copied().unwrap_or(0.0),
+                down_bytes_24h: down24_map.get(&mac).copied().unwrap_or(0.0),
+                up_bytes_24h: up24_map.get(&mac).copied().unwrap_or(0.0),
             };
             by_mac.insert(mac, client);
         }
@@ -1040,6 +1061,262 @@ impl MonitoringServiceImpl {
         });
 
         Ok(GetClientsResponse { clients })
+    }
+
+    pub async fn get_client_history(
+        &self,
+        req: GetClientHistoryRequest,
+    ) -> Result<GetClientHistoryResponse, ConnectError> {
+        let mac = req.mac.trim().to_string();
+        if mac.is_empty()
+            || mac.len() > 32
+            || !mac
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '-')
+        {
+            return Err(ConnectError::invalid_argument("invalid client MAC address"));
+        }
+
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+
+        let (window_secs, step_secs, range_expr) = match TimeRange::try_from(req.range)
+            .unwrap_or(TimeRange::Last24h)
+        {
+            TimeRange::Last1h => (3600, 30, "1h"),
+            TimeRange::Last6h => (6 * 3600, 120, "6h"),
+            TimeRange::Last24h | TimeRange::Unspecified => (24 * 3600, 300, "24h"),
+            TimeRange::Last7d => (7 * 86400, 1800, "7d"),
+            TimeRange::Last30d => (30 * 86400, 7200, "30d"),
+        };
+        let start = now - window_secs;
+
+        let q_down = format!(r#"sum(deco_client_down_kbps{{mac="{mac}"}})"#);
+        let q_up = format!(r#"sum(deco_client_up_kbps{{mac="{mac}"}})"#);
+        let q_online = format!(r#"max(deco_client_online{{mac="{mac}"}})"#);
+        let q_disc = format!(
+            r#"sum(increase(deco_client_flaps_total{{mac="{mac}",reason="disconnect"}}[{range_expr}]))"#
+        );
+        let q_band = format!(
+            r#"sum(increase(deco_client_flaps_total{{mac="{mac}",reason="band_change"}}[{range_expr}]))"#
+        );
+        let q_meta = format!(r#"deco_client_online{{mac="{mac}"}}"#);
+        let q_now_down = format!(r#"sum(deco_client_down_kbps{{mac="{mac}"}})"#);
+        let q_now_up = format!(r#"sum(deco_client_up_kbps{{mac="{mac}"}})"#);
+
+        let (down_res, up_res, online_res, disc_val, band_val, meta_res, now_down, now_up) =
+            tokio::join!(
+                self.thanos.query_range(&q_down, start, now, step_secs),
+                self.thanos.query_range(&q_up, start, now, step_secs),
+                self.thanos.query_range(&q_online, start, now, step_secs),
+                self.thanos.query_scalar(&q_disc),
+                self.thanos.query_scalar(&q_band),
+                self.thanos.query_instant(&q_meta),
+                self.thanos.query_scalar(&q_now_down),
+                self.thanos.query_scalar(&q_now_up),
+            );
+
+        let down_pts = down_res
+            .ok()
+            .and_then(|mut v| v.pop())
+            .map(|rs| rs.points)
+            .unwrap_or_default();
+        let up_pts = up_res
+            .ok()
+            .and_then(|mut v| v.pop())
+            .map(|rs| rs.points)
+            .unwrap_or_default();
+        let online_pts = online_res
+            .ok()
+            .and_then(|mut v| v.pop())
+            .map(|rs| rs.points)
+            .unwrap_or_default();
+
+        // Build aligned timestamps for cumulative data integration (Kbps * 125 bytes/s * step_secs)
+        let mut down_by_ts: HashMap<i64, f64> = HashMap::new();
+        let mut up_by_ts: HashMap<i64, f64> = HashMap::new();
+        let mut all_ts: Vec<i64> = Vec::new();
+        for &(ts, val) in &down_pts {
+            down_by_ts.insert(ts, val.max(0.0));
+            all_ts.push(ts);
+        }
+        for &(ts, val) in &up_pts {
+            up_by_ts.insert(ts, val.max(0.0));
+            if !down_by_ts.contains_key(&ts) {
+                all_ts.push(ts);
+            }
+        }
+        all_ts.sort_unstable();
+        all_ts.dedup();
+
+        let mut total_down_bytes = 0.0_f64;
+        let mut total_up_bytes = 0.0_f64;
+        let mut peak_down_kbps = 0.0_f64;
+        let mut peak_up_kbps = 0.0_f64;
+        let mut sum_down_kbps = 0.0_f64;
+        let mut sum_up_kbps = 0.0_f64;
+
+        let mut cum_down_bytes_pts: Vec<(i64, f64)> = Vec::with_capacity(all_ts.len());
+        let mut cum_up_bytes_pts: Vec<(i64, f64)> = Vec::with_capacity(all_ts.len());
+        let mut cum_total_bytes_pts: Vec<(i64, f64)> = Vec::with_capacity(all_ts.len());
+
+        let mut prev_ts: Option<i64> = None;
+        for &ts in &all_ts {
+            let d = down_by_ts.get(&ts).copied().unwrap_or(0.0);
+            let u = up_by_ts.get(&ts).copied().unwrap_or(0.0);
+            if d > peak_down_kbps {
+                peak_down_kbps = d;
+            }
+            if u > peak_up_kbps {
+                peak_up_kbps = u;
+            }
+            sum_down_kbps += d;
+            sum_up_kbps += u;
+
+            let dt = match prev_ts {
+                Some(p) => (ts - p).clamp(1, step_secs * 2) as f64,
+                None => step_secs as f64,
+            };
+            prev_ts = Some(ts);
+
+            total_down_bytes += d * 125.0 * dt;
+            total_up_bytes += u * 125.0 * dt;
+
+            cum_down_bytes_pts.push((ts, total_down_bytes));
+            cum_up_bytes_pts.push((ts, total_up_bytes));
+            cum_total_bytes_pts.push((ts, total_down_bytes + total_up_bytes));
+        }
+
+        let n_samples = all_ts.len().max(1) as f64;
+        let avg_down_kbps = sum_down_kbps / n_samples;
+        let avg_up_kbps = sum_up_kbps / n_samples;
+
+        let uptime_percent = if online_pts.is_empty() {
+            0.0
+        } else {
+            let up_count = online_pts.iter().filter(|(_, v)| *v >= 0.5).count() as f64;
+            (up_count / online_pts.len() as f64) * 100.0
+        };
+
+        // Choose GB if total >= 2 GiB, otherwise MB
+        let total_bytes = total_down_bytes + total_up_bytes;
+        let (data_unit, data_div) = if total_bytes >= 2.0 * 1024.0 * 1024.0 * 1024.0 {
+            ("GB", 1024.0 * 1024.0 * 1024.0)
+        } else {
+            ("MB", 1024.0 * 1024.0)
+        };
+
+        let bandwidth_series = vec![
+            MetricSeries {
+                id: "down_mbps".to_string(),
+                label: "Download".to_string(),
+                unit: "Mbps".to_string(),
+                points: down_pts
+                    .into_iter()
+                    .map(|(ts, v)| DataPoint {
+                        timestamp_unix: ts,
+                        value: v / 1000.0,
+                    })
+                    .collect(),
+            },
+            MetricSeries {
+                id: "up_mbps".to_string(),
+                label: "Upload".to_string(),
+                unit: "Mbps".to_string(),
+                points: up_pts
+                    .into_iter()
+                    .map(|(ts, v)| DataPoint {
+                        timestamp_unix: ts,
+                        value: v / 1000.0,
+                    })
+                    .collect(),
+            },
+        ];
+
+        let data_usage_series = vec![
+            MetricSeries {
+                id: "total_data".to_string(),
+                label: "Total".to_string(),
+                unit: data_unit.to_string(),
+                points: cum_total_bytes_pts
+                    .into_iter()
+                    .map(|(ts, b)| DataPoint {
+                        timestamp_unix: ts,
+                        value: b / data_div,
+                    })
+                    .collect(),
+            },
+            MetricSeries {
+                id: "down_data".to_string(),
+                label: "Download".to_string(),
+                unit: data_unit.to_string(),
+                points: cum_down_bytes_pts
+                    .into_iter()
+                    .map(|(ts, b)| DataPoint {
+                        timestamp_unix: ts,
+                        value: b / data_div,
+                    })
+                    .collect(),
+            },
+            MetricSeries {
+                id: "up_data".to_string(),
+                label: "Upload".to_string(),
+                unit: data_unit.to_string(),
+                points: cum_up_bytes_pts
+                    .into_iter()
+                    .map(|(ts, b)| DataPoint {
+                        timestamp_unix: ts,
+                        value: b / data_div,
+                    })
+                    .collect(),
+            },
+        ];
+
+        // Pick latest metadata sample (prefer online=1)
+        let meta_list = meta_res.unwrap_or_default();
+        let best_meta = meta_list
+            .iter()
+            .find(|s| s.value >= 0.5)
+            .or_else(|| meta_list.first());
+        let client = ConnectedClient {
+            name: best_meta
+                .and_then(|s| s.metric.get("name").cloned())
+                .unwrap_or_else(|| mac.clone()),
+            mac: mac.clone(),
+            ip: best_meta
+                .and_then(|s| s.metric.get("ip").cloned())
+                .unwrap_or_default(),
+            connection: best_meta
+                .and_then(|s| s.metric.get("connection").cloned())
+                .unwrap_or_default(),
+            client_type: best_meta
+                .and_then(|s| s.metric.get("client_type").cloned())
+                .unwrap_or_default(),
+            online: best_meta.map(|s| s.value >= 0.5).unwrap_or(false),
+            down_kbps: now_down,
+            up_kbps: now_up,
+            disconnects_1h: disc_val.round(),
+            band_switches_1h: band_val.round(),
+            down_bytes_24h: total_down_bytes,
+            up_bytes_24h: total_up_bytes,
+        };
+
+        Ok(GetClientHistoryResponse {
+            client: Some(client),
+            total_download_bytes: total_down_bytes,
+            total_upload_bytes: total_up_bytes,
+            avg_down_kbps,
+            avg_up_kbps,
+            peak_down_kbps,
+            peak_up_kbps,
+            uptime_percent,
+            disconnects_in_range: disc_val.round(),
+            band_switches_in_range: band_val.round(),
+            bandwidth_series,
+            data_usage_series,
+        })
     }
 
     pub async fn trigger_speedtest(

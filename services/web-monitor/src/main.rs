@@ -65,6 +65,17 @@ async fn rpc_get_clients(
     .await
 }
 
+async fn rpc_get_client_history(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    handle_unary(headers, body, |req| async move {
+        state.svc.get_client_history(req).await
+    })
+    .await
+}
+
 async fn rpc_trigger_speedtest(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -189,6 +200,10 @@ async fn main() {
         .route(
             "/monitoring.v1.MonitoringService/GetClients",
             post(rpc_get_clients),
+        )
+        .route(
+            "/monitoring.v1.MonitoringService/GetClientHistory",
+            post(rpc_get_client_history),
         )
         .route(
             "/monitoring.v1.MonitoringService/TriggerSpeedtest",

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
+  ChevronRight,
   Laptop,
   Router,
   Search,
@@ -14,7 +15,8 @@ import type {
   GetOverviewResponse,
 } from "../gen/monitoring/v1/monitoring_pb";
 import { monitoringClient } from "../api/client";
-import { fmtKbps } from "../utils/format";
+import { fmtBytes, fmtKbps } from "../utils/format";
+import { ClientDetailModal } from "../components/ClientDetailModal";
 import { Card, ProgressBar, SectionHeader, StatusPill, type Tone } from "../components/UI";
 
 interface DevicesViewProps {
@@ -38,9 +40,13 @@ function bandTone(raw: string): Tone {
   return "amber";
 }
 
+type SortMode = "data24h" | "live" | "name";
+
 export const DevicesView: React.FC<DevicesViewProps> = ({ overview }) => {
   const [bandFilter, setBandFilter] = useState<string>("all");
   const [search, setSearch] = useState<string>("");
+  const [sortMode, setSortMode] = useState<SortMode>("data24h");
+  const [selectedClient, setSelectedClient] = useState<ConnectedClient | null>(null);
   const [clients, setClients] = useState<ConnectedClient[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [showOffline, setShowOffline] = useState<boolean>(false);
@@ -77,10 +83,25 @@ export const DevicesView: React.FC<DevicesViewProps> = ({ overview }) => {
     return [{ band: "all", count: overview?.deco?.clientsOnline ?? 0 }, ...list];
   }, [overview]);
 
-  const visibleClients = useMemo(
-    () => (showOffline ? clients : clients.filter((c) => c.online)),
-    [clients, showOffline],
-  );
+  const visibleClients = useMemo(() => {
+    const filtered = showOffline ? [...clients] : clients.filter((c) => c.online);
+    filtered.sort((a, b) => {
+      if (sortMode === "data24h") {
+        const aTot = a.downBytes24h + a.upBytes24h;
+        const bTot = b.downBytes24h + b.upBytes24h;
+        return bTot - aTot || (b.downKbps + b.upKbps) - (a.downKbps + a.upKbps);
+      }
+      if (sortMode === "name") {
+        return (a.name || a.mac).localeCompare(b.name || b.mac);
+      }
+      // "live"
+      return (
+        Number(b.online) - Number(a.online) ||
+        (b.downKbps + b.upKbps) - (a.downKbps + a.upKbps)
+      );
+    });
+    return filtered;
+  }, [clients, showOffline, sortMode]);
 
   return (
     <div className="space-y-4">
@@ -209,27 +230,51 @@ export const DevicesView: React.FC<DevicesViewProps> = ({ overview }) => {
           />
         </div>
 
-        {/* Band Filter Chips */}
-        <div className="no-scrollbar mb-3 flex gap-1.5 overflow-x-auto pb-0.5">
-          {bands.map((b) => {
-            const active = bandFilter === b.band;
-            return (
+        {/* Band Filter Chips + Sort Control */}
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5">
+            {bands.map((b) => {
+              const active = bandFilter === b.band;
+              return (
+                <button
+                  key={b.band}
+                  onClick={() => setBandFilter(b.band)}
+                  className={`shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition ${
+                    active
+                      ? "border-sky-400 bg-sky-500 text-slate-950"
+                      : "border-slate-800 bg-slate-950/60 text-slate-300"
+                  }`}
+                >
+                  {b.band === "all" ? "All" : prettyBand(b.band)} ({b.count})
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-950/70 p-0.5 text-[11px]">
+            {(
+              [
+                ["data24h", "24h Data"],
+                ["live", "Live"],
+                ["name", "Name"],
+              ] as const
+            ).map(([id, label]) => (
               <button
-                key={b.band}
-                onClick={() => setBandFilter(b.band)}
-                className={`shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition ${
-                  active
-                    ? "border-sky-400 bg-sky-500 text-slate-950"
-                    : "border-slate-800 bg-slate-950/60 text-slate-300"
+                key={id}
+                onClick={() => setSortMode(id)}
+                className={`rounded-lg px-2 py-1 font-medium transition ${
+                  sortMode === id
+                    ? "bg-slate-800 text-sky-300"
+                    : "text-slate-400 hover:text-slate-200"
                 }`}
               >
-                {b.band === "all" ? "All" : prettyBand(b.band)} ({b.count})
+                {label}
               </button>
-            );
-          })}
+            ))}
+          </div>
         </div>
 
-        {/* Client Rows */}
+        {/* Client Rows (Tap any device for detailed bandwidth & data charts) */}
         {loading && visibleClients.length === 0 ? (
           <div className="py-8 text-center text-xs text-slate-500">Loading clients…</div>
         ) : visibleClients.length === 0 ? (
@@ -242,10 +287,13 @@ export const DevicesView: React.FC<DevicesViewProps> = ({ overview }) => {
               const isPhone =
                 c.clientType.toLowerCase().includes("phone") ||
                 c.name.toLowerCase().includes("iphone");
+              const total24h = c.downBytes24h + c.upBytes24h;
               return (
-                <div
+                <button
                   key={c.mac}
-                  className="flex items-center justify-between gap-3 py-2.5 first:pt-1 last:pb-0"
+                  type="button"
+                  onClick={() => setSelectedClient(c)}
+                  className="-mx-2 flex w-[calc(100%+1rem)] items-center justify-between gap-2 rounded-xl px-2 py-2.5 text-left transition first:pt-1.5 last:pb-1.5 hover:bg-slate-800/40 active:bg-slate-800/60"
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     <div
@@ -276,6 +324,11 @@ export const DevicesView: React.FC<DevicesViewProps> = ({ overview }) => {
                             tone={bandTone(c.connection)}
                           />
                         )}
+                        {total24h > 0 && (
+                          <span className="font-medium text-violet-300 tabular-nums">
+                            {fmtBytes(total24h)} / 24h
+                          </span>
+                        )}
                         {c.disconnects1h > 0 && (
                           <StatusPill
                             label={`${c.disconnects1h.toFixed(0)} disc`}
@@ -292,23 +345,35 @@ export const DevicesView: React.FC<DevicesViewProps> = ({ overview }) => {
                     </div>
                   </div>
 
-                  {/* Live Down / Up */}
-                  <div className="shrink-0 text-right text-[11px] tabular-nums">
-                    <div className="flex items-center justify-end gap-0.5 font-semibold text-slate-200">
-                      <ArrowDown className="h-3 w-3 text-sky-400" />
-                      {fmtKbps(c.downKbps)}
+                  {/* Live Down / Up + Drill-in Chevron */}
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="text-right text-[11px] tabular-nums">
+                      <div className="flex items-center justify-end gap-0.5 font-semibold text-slate-200">
+                        <ArrowDown className="h-3 w-3 text-sky-400" />
+                        {fmtKbps(c.downKbps)}
+                      </div>
+                      <div className="flex items-center justify-end gap-0.5 text-slate-400">
+                        <ArrowUp className="h-3 w-3 text-emerald-400" />
+                        {fmtKbps(c.upKbps)}
+                      </div>
                     </div>
-                    <div className="flex items-center justify-end gap-0.5 text-slate-400">
-                      <ArrowUp className="h-3 w-3 text-emerald-400" />
-                      {fmtKbps(c.upKbps)}
-                    </div>
+                    <ChevronRight className="h-4 w-4 text-slate-600" />
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>
         )}
       </Card>
+
+      {selectedClient && (
+        <ClientDetailModal
+          client={selectedClient}
+          prettyBand={prettyBand}
+          bandTone={bandTone}
+          onClose={() => setSelectedClient(null)}
+        />
+      )}
     </div>
   );
 };
