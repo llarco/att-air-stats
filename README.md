@@ -3,12 +3,12 @@
 A full-stack home network & infrastructure observability platform built hermetically with Bazel 8 Bzlmod (`rules_go`, `rules_rust`, `rules_rust_prost`, `aspect_rules_js`, `hermetic_cc_toolchain`, and `rules_oci`):
 
 - **Go Collector (`cmd/collector`)**: Scrapes diagnostics and signal quality metrics from an AT&T Internet Air (CGW450 All-Fi Hub) gateway, TP-Link Deco BE63 mesh network (UPnP IGD + authenticated local Web API + syslog churn), active TCP latency probes, and periodic/on-demand native Ookla speedtests. Exports metrics via OpenTelemetry / Prometheus / Thanos / MinIO.
-- **Rust + React/TypeScript Mobile Web Monitor (`services/web-monitor`)**: Serves a mobile-first (iPhone-friendly) React + TypeScript web UI alongside a **ConnectRPC** API (defined in Protobuf at `//protos/monitoring/v1/monitoring.proto`) on port `80` (`http://joshuatree.local`), backed by Thanos Query and an east-west API to `collector` for on-demand speedtests.
+- **Rust + React/TypeScript Mobile Web Monitor (`services/web-monitor`)**: Serves a mobile-first (iPhone-friendly) React + TypeScript web UI alongside a **ConnectRPC** API (defined in Protobuf at `//protos/monitoring/v1/monitoring.proto`) on port `80` (`http://<host>`), backed by Thanos Query and an east-west API to `collector` for on-demand speedtests.
 - **Grafana + Thanos + MinIO**: Pre-provisioned Grafana dashboards (`:3000`) and unlimited long-term metrics storage on `/Volumes/LaCie`.
 
 ## Features
 
-- **Mobile-Friendly Web Monitor (`http://joshuatree.local`)**: Clean dark-mode iOS/mobile UI displaying overall system health, Speedtest hero with one-tap **Run Speedtest** button, 5G cellular signal quality, active LAN/WAN latency probes, interactive time-series charts (`1H`–`30D`), Deco mesh nodes & searchable clients, and `joshuatree` host/Thanos/MinIO telemetry.
+- **Mobile-Friendly Web Monitor (`http://<host>`)**: Clean dark-mode iOS/mobile UI displaying overall system health, Speedtest hero with one-tap **Run Speedtest** button, 5G cellular signal quality, active LAN/WAN latency probes, interactive time-series charts (`1H`–`30D`), Deco mesh nodes & searchable clients, and host/Thanos/MinIO telemetry.
 - **Programmatic & On-Demand Speedtests**: Runs periodic native Ookla speedtests (default: 1 hour) and exposes `POST /api/v1/speedtest/trigger` (invoked via `MonitoringService.TriggerSpeedtest` ConnectRPC) for manual runs.
 - **AT&T Cellular Signal Diagnostics**: Logs into the AT&T gateway web portal (`192.168.1.254`) using the device's access code, extracting live 5G n77 Band measurements (RSRP, RSRQ, SINR) and network states (RAN Mode, Attach Status, SIM Status).
 - **AT&T WAN Throughput**: Tracks raw packet, byte, drop, and error counters from `/cgi-bin/broadbandstatistics.ha`.
@@ -101,10 +101,10 @@ OCI images (`linux/amd64`) are built hermetically with Bazel `rules_oci` and pus
 ### Long-Term Storage (Thanos + Native MinIO on `/Volumes/LaCie`)
 - **Prometheus** retains 7 days locally (`2h` blocks) alongside **Thanos Sidecar** in the same pod/PVC, uploading 2-hour TSDB blocks to **MinIO** (`bucket: thanos`).
 - **MinIO** runs natively on `joshuatree` via macOS `launchd` (`com.att-air-stats.minio.plist`) backed directly by `/Volumes/LaCie/att-air-stats/minio`, with credentials auto-generated at `~/minio.env`.
-  - MinIO S3 API: `http://joshuatree.local:9000`
-  - MinIO Web Console: `http://joshuatree.local:9001`
+  - MinIO S3 API: `http://<host>:9000`
+  - MinIO Web Console: `http://<host>:9001`
 - **Thanos Compactor** compacts blocks and builds **5m** and **1h** downsampled resolutions with unlimited retention (`0d`).
-- **Thanos Store Gateway** serves historical S3 blocks; **Thanos Query** (`http://joshuatree.local:19090`) merges live Prometheus + historical S3 data with auto-downsampling and backs both Grafana (`http://joshuatree.local:3000`) and the mobile Web Monitor (`http://joshuatree.local`).
+- **Thanos Store Gateway** serves historical S3 blocks; **Thanos Query** (`http://<host>:19090`) merges live Prometheus + historical S3 data with auto-downsampling and backs both Grafana (`http://<host>:3000`) and the mobile Web Monitor (`http://<host>`).
 
 ### Deploy a new version
 Authenticate Docker with GHCR once (`docker login ghcr.io -u llarco`), then run:

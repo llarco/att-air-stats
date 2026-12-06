@@ -78,7 +78,7 @@ export const App: React.FC = () => {
   const grafanaUrl =
     typeof window !== "undefined"
       ? `${window.location.protocol}//${window.location.hostname}:3000`
-      : "http://joshuatree.local:3000";
+      : "http://localhost:3000";
 
   return (
     <div className="min-h-dvh bg-[#090d16] text-slate-100">

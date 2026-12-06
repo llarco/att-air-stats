@@ -41,7 +41,7 @@ webMonitor:
   ingress:
     enabled: false
     className: "traefik"
-    host: "" # Match any host (joshuatree.local, LAN IP, VPN IP)
+    host: "" # Match any host (mDNS hostname, LAN IP, VPN IP)
 
 otelCollector:
   image:
