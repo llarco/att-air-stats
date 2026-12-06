@@ -1,4 +1,5 @@
 import React from "react";
+import { TrendingUp } from "lucide-react";
 
 export const Card: React.FC<{
   children: React.ReactNode;
@@ -61,13 +62,41 @@ export const MetricTile: React.FC<{
   value: string;
   sub?: string;
   valueClassName?: string;
-}> = ({ label, value, sub, valueClassName = "text-slate-100" }) => (
-  <div className="rounded-xl border border-slate-800/70 bg-slate-950/50 px-3 py-2.5">
-    <div className="text-[11px] font-medium text-slate-400">{label}</div>
-    <div className={`mt-0.5 text-base font-semibold tabular-nums ${valueClassName}`}>{value}</div>
-    {sub && <div className="mt-0.5 text-[11px] text-slate-500">{sub}</div>}
-  </div>
-);
+  onClick?: () => void;
+}> = ({ label, value, sub, valueClassName = "text-slate-100", onClick }) => {
+  const content = (
+    <>
+      <div className="flex items-center justify-between gap-1">
+        <span className="text-[11px] font-medium text-slate-400">{label}</span>
+        {onClick && (
+          <TrendingUp className="h-3.5 w-3.5 shrink-0 text-slate-600 transition group-hover:text-sky-400" />
+        )}
+      </div>
+      <div className={`mt-0.5 text-base font-semibold tabular-nums ${valueClassName}`}>
+        {value}
+      </div>
+      {sub && <div className="mt-0.5 text-[11px] text-slate-500">{sub}</div>}
+    </>
+  );
+
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="group w-full cursor-pointer rounded-xl border border-slate-800/70 bg-slate-950/50 px-3 py-2.5 text-left transition hover:border-sky-500/50 hover:bg-slate-900/80 active:scale-[0.98]"
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return (
+    <div className="rounded-xl border border-slate-800/70 bg-slate-950/50 px-3 py-2.5">
+      {content}
+    </div>
+  );
+};
 
 export const ProgressBar: React.FC<{
   percent: number;

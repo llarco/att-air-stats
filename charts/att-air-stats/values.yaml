@@ -6,7 +6,7 @@ imagePullSecrets: []
 collector:
   image:
     repository: ghcr.io/llarco/att-air-stats/collector
-    tag: "v0.3.0"
+    tag: "v0.4.0"
     pullPolicy: IfNotPresent
   port: 8080
   serviceType: ClusterIP
@@ -26,7 +26,7 @@ collector:
 webMonitor:
   image:
     repository: ghcr.io/llarco/att-air-stats/web-monitor
-    tag: "v0.3.0"
+    tag: "v0.4.0"
     pullPolicy: IfNotPresent
   replicas: 1
   port: 8080

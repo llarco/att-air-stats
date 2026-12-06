@@ -547,7 +547,7 @@ impl MonitoringServiceImpl {
             self.thanos.query_scalar("thanos_bucket_store_blocks_loaded"),
             self.thanos.query_scalar("thanos_compact_halted"),
             self.thanos.query_scalar(
-                r#"sum(rate(http_requests_total{job="thanos",instance="thanos-query:9090"}[1m]))"#
+                r#"(sum(rate(http_requests_total{job="thanos",instance="thanos-query:9090"}[1m])) or vector(0)) + (sum(rate(grpc_server_handled_total{job="thanos",instance="thanos-query:9090",grpc_service="thanos.Query"}[1m])) or vector(0))"#
             ),
             self.thanos.query_scalar("sum(rate(minio_s3_requests_total[1m]))"),
             self.thanos.query_scalar(
@@ -820,7 +820,7 @@ impl MonitoringServiceImpl {
                         "thanos_qps",
                         "Thanos Query QPS",
                         "req/s",
-                        r#"sum(rate(http_requests_total{job="thanos",instance="thanos-query:9090"}[2m]))"#,
+                        r#"(sum(rate(http_requests_total{job="thanos",instance="thanos-query:9090"}[2m])) or vector(0)) + (sum(rate(grpc_server_handled_total{job="thanos",instance="thanos-query:9090",grpc_service="thanos.Query"}[2m])) or vector(0))"#,
                     ),
                     (
                         "minio_qps",
@@ -893,6 +893,96 @@ impl MonitoringServiceImpl {
                         "Total TX (5G+6G)",
                         "Mbps",
                         "sum(deco_mesh_node_backhaul_tx_mbps)",
+                    ),
+                ],
+                SeriesCategory::ThanosBucket => vec![
+                    (
+                        "bucket_mb",
+                        "Bucket Size",
+                        "MB",
+                        r#"minio_bucket_usage_total_bytes{bucket="thanos"} / 1048576"#,
+                    ),
+                    (
+                        "bucket_objects",
+                        "Bucket Objects",
+                        "objs",
+                        r#"minio_bucket_usage_object_total{bucket="thanos"}"#,
+                    ),
+                ],
+                SeriesCategory::ThanosStoreBlocks => vec![
+                    (
+                        "store_blocks",
+                        "Store Blocks Loaded",
+                        "blocks",
+                        "thanos_bucket_store_blocks_loaded",
+                    ),
+                    (
+                        "compactor_halted",
+                        "Compactor Halted",
+                        "",
+                        "thanos_compact_halted",
+                    ),
+                ],
+                SeriesCategory::PrometheusHead => vec![
+                    (
+                        "head_series",
+                        "Active Head Series",
+                        "series",
+                        "prometheus_tsdb_head_series",
+                    ),
+                    (
+                        "samples_per_sec",
+                        "Samples Appended",
+                        "samples/s",
+                        "sum(rate(prometheus_tsdb_head_samples_appended_total[2m]))",
+                    ),
+                ],
+                SeriesCategory::ThanosQueryQps => vec![
+                    (
+                        "thanos_total_qps",
+                        "Total Query QPS",
+                        "qps",
+                        r#"(sum(rate(http_requests_total{job="thanos",instance="thanos-query:9090"}[2m])) or vector(0)) + (sum(rate(grpc_server_handled_total{job="thanos",instance="thanos-query:9090",grpc_service="thanos.Query"}[2m])) or vector(0))"#,
+                    ),
+                    (
+                        "thanos_grpc_qps",
+                        "gRPC QPS",
+                        "qps",
+                        r#"sum(rate(grpc_server_handled_total{job="thanos",instance="thanos-query:9090",grpc_service="thanos.Query"}[2m])) or vector(0)"#,
+                    ),
+                    (
+                        "thanos_http_qps",
+                        "HTTP QPS",
+                        "qps",
+                        r#"sum(rate(http_requests_total{job="thanos",instance="thanos-query:9090"}[2m])) or vector(0)"#,
+                    ),
+                ],
+                SeriesCategory::MinioS3Qps => vec![
+                    (
+                        "minio_s3_qps",
+                        "Total S3 QPS",
+                        "qps",
+                        "sum(rate(minio_s3_requests_total[2m]))",
+                    ),
+                    (
+                        "minio_err_qps",
+                        "Error QPS",
+                        "qps",
+                        "(sum(rate(minio_s3_requests_errors_total[2m])) or vector(0)) + (sum(rate(minio_s3_requests_4xx_errors_total[2m])) or vector(0))",
+                    ),
+                ],
+                SeriesCategory::MinioIo => vec![
+                    (
+                        "minio_out_kbps",
+                        "Outbound (Read)",
+                        "KB/s",
+                        "sum(rate(minio_s3_traffic_sent_bytes[2m])) / 1024",
+                    ),
+                    (
+                        "minio_in_kbps",
+                        "Inbound (Write)",
+                        "KB/s",
+                        "sum(rate(minio_s3_traffic_received_bytes[2m])) / 1024",
                     ),
                 ],
             };

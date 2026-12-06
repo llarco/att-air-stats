@@ -8,6 +8,10 @@ import {
 } from "../gen/monitoring/v1/monitoring_pb";
 import { monitoringClient } from "../api/client";
 import { fmtBps, fmtBytes, fmtUptime } from "../utils/format";
+import {
+  type MetricTimelineConfig,
+  MetricTimelineModal,
+} from "../components/MetricTimelineModal";
 import { SparklineChart } from "../components/SparklineChart";
 import {
   Card,
@@ -34,6 +38,7 @@ export const SystemView: React.FC<SystemViewProps> = ({ overview }) => {
   const [hostSeries, setHostSeries] = useState<MetricSeries[]>([]);
   const [qpsSeries, setQpsSeries] = useState<MetricSeries[]>([]);
   const [loadingCharts, setLoadingCharts] = useState(true);
+  const [selectedMetric, setSelectedMetric] = useState<MetricTimelineConfig | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -163,31 +168,107 @@ export const SystemView: React.FC<SystemViewProps> = ({ overview }) => {
             label="Thanos Bucket"
             value={fmtBytes(storage?.bucketBytes ?? 0)}
             sub={`${Number(storage?.bucketObjects ?? 0).toLocaleString()} objects`}
+            onClick={() =>
+              setSelectedMetric({
+                title: "Thanos Bucket Storage",
+                subtitle: "MinIO S3 bucket size & object count over time",
+                category: SeriesCategory.THANOS_BUCKET,
+                currentValue: fmtBytes(storage?.bucketBytes ?? 0),
+                currentSub: `${Number(storage?.bucketObjects ?? 0).toLocaleString()} objects`,
+                decimals: 1,
+                splitCharts: true,
+                colors: ["#38bdf8", "#a78bfa"],
+                chartSubtitles: ["Total bucket size (MB)", "Stored S3 objects"],
+              })
+            }
           />
           <MetricTile
             label="Store Blocks"
             value={`${storage?.thanosStoreBlocks ?? 0}`}
             sub={storage?.compactorHalted ? "Compactor HALTED" : "Compactor OK"}
             valueClassName={storage?.compactorHalted ? "text-rose-400" : "text-slate-100"}
+            onClick={() =>
+              setSelectedMetric({
+                title: "Thanos Store Blocks",
+                subtitle: "Historical TSDB blocks loaded by Thanos Store & compactor health",
+                category: SeriesCategory.THANOS_STORE_BLOCKS,
+                currentValue: `${storage?.thanosStoreBlocks ?? 0} blocks`,
+                currentSub: storage?.compactorHalted ? "Compactor HALTED" : "Compactor OK",
+                decimals: 0,
+                splitCharts: true,
+                colors: ["#34d399", "#fb7185"],
+                chartSubtitles: ["TSDB blocks loaded in Store Gateway", "Compactor halted state (0 = OK, 1 = Halted)"],
+              })
+            }
           />
           <MetricTile
             label="Prometheus Head"
             value={Math.round(storage?.prometheusHeadSeries ?? 0).toLocaleString()}
             sub={`${(storage?.prometheusSamplesPerSec ?? 0).toFixed(0)} samples/s`}
+            onClick={() =>
+              setSelectedMetric({
+                title: "Prometheus TSDB Head",
+                subtitle: "Active time series in memory & sample ingestion rate",
+                category: SeriesCategory.PROMETHEUS_HEAD,
+                currentValue: Math.round(storage?.prometheusHeadSeries ?? 0).toLocaleString(),
+                currentSub: `${(storage?.prometheusSamplesPerSec ?? 0).toFixed(0)} samples/s`,
+                decimals: 0,
+                splitCharts: true,
+                colors: ["#38bdf8", "#fbbf24"],
+                chartSubtitles: ["Active TSDB head series", "Samples appended per second"],
+              })
+            }
           />
           <MetricTile
             label="Thanos Query"
             value={`${(storage?.thanosQueryQps ?? 0).toFixed(2)} qps`}
+            sub="gRPC + HTTP"
+            onClick={() =>
+              setSelectedMetric({
+                title: "Thanos Query QPS",
+                subtitle: "Combined gRPC (web-monitor) & HTTP (Grafana) query rate",
+                category: SeriesCategory.THANOS_QUERY_QPS,
+                currentValue: `${(storage?.thanosQueryQps ?? 0).toFixed(2)} qps`,
+                currentSub: "gRPC + HTTP",
+                decimals: 2,
+                splitCharts: false,
+                colors: ["#34d399", "#38bdf8", "#fbbf24"],
+              })
+            }
           />
           <MetricTile
             label="MinIO S3 QPS"
             value={`${(storage?.minioS3Qps ?? 0).toFixed(2)} qps`}
             sub={`Err ${(storage?.minioErrorQps ?? 0).toFixed(2)}/s`}
+            onClick={() =>
+              setSelectedMetric({
+                title: "MinIO S3 Request Rate",
+                subtitle: "S3 API request rate & error rate (4xx/5xx)",
+                category: SeriesCategory.MINIO_S3_QPS,
+                currentValue: `${(storage?.minioS3Qps ?? 0).toFixed(2)} qps`,
+                currentSub: `Err ${(storage?.minioErrorQps ?? 0).toFixed(2)}/s`,
+                decimals: 2,
+                splitCharts: false,
+                colors: ["#fbbf24", "#fb7185"],
+              })
+            }
           />
           <MetricTile
             label="MinIO I/O"
             value={fmtBps(storage?.minioOutBps ?? 0)}
             sub={`In ${fmtBps(storage?.minioInBps ?? 0)}`}
+            onClick={() =>
+              setSelectedMetric({
+                title: "MinIO S3 Throughput",
+                subtitle: "Outbound read & inbound write S3 network traffic (KB/s)",
+                category: SeriesCategory.MINIO_IO,
+                currentValue: fmtBps(storage?.minioOutBps ?? 0),
+                currentSub: `In ${fmtBps(storage?.minioInBps ?? 0)}`,
+                decimals: 2,
+                splitCharts: false,
+                colors: ["#38bdf8", "#a78bfa"],
+              })
+            }
           />
         </div>
       </Card>
@@ -315,6 +396,14 @@ export const SystemView: React.FC<SystemViewProps> = ({ overview }) => {
             ))}
           </div>
         </Card>
+      )}
+
+      {selectedMetric && (
+        <MetricTimelineModal
+          metric={selectedMetric}
+          initialRange={range}
+          onClose={() => setSelectedMetric(null)}
+        />
       )}
     </div>
   );

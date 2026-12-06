@@ -2,5 +2,5 @@ apiVersion: v2
 name: att-air-stats
 description: AT&T Internet Air & TP-Link Deco BE63 metrics collector and mobile ConnectRPC web monitor
 type: application
-version: 0.3.0
-appVersion: "0.3.0"
+version: 0.4.0
+appVersion: "0.4.0"
