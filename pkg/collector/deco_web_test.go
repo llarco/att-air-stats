@@ -148,7 +148,7 @@ func TestDecoWebCollectorMockFlow(t *testing.T) {
 				{"name":"%s","mac":"11-22-33-44-55-01","ip":"192.168.68.86","client_type":"pc","connection_type":"wired","interface":"main","online":true,"down_speed":1200,"up_speed":300},
 				{"name":"%s","mac":"11-22-33-44-55-02","ip":"192.168.68.88","client_type":"phone","connection_type":"band6","interface":"mlo","online":true,"down_speed":500,"up_speed":100}
 			]}}`,
-				base64.StdEncoding.EncodeToString([]byte("joshuatree")),
+				base64.StdEncoding.EncodeToString([]byte("mac-mini")),
 				base64.StdEncoding.EncodeToString([]byte("MacBook")),
 			)
 			enc, _ := aesEncryptBase64(sessionKey, sessionIV, respPlain)
@@ -194,7 +194,7 @@ func TestDecoWebCollectorMockFlow(t *testing.T) {
 	if len(c.clients) != 2 {
 		t.Fatalf("expected 2 clients, got %d", len(c.clients))
 	}
-	if c.clients[0].Name != "joshuatree" || c.clients[0].ConnectionType != "Wired" {
+	if c.clients[0].Name != "mac-mini" || c.clients[0].ConnectionType != "Wired" {
 		t.Fatalf("unexpected client 0: %+v", c.clients[0])
 	}
 	if c.clients[1].Name != "MacBook" || c.clients[1].ConnectionType != "MLO" {

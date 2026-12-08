@@ -6,10 +6,8 @@ import {
   ArrowUp,
   CheckCircle2,
   Gauge,
-  HardDrive,
   Play,
   Radio,
-  Router,
   ShieldAlert,
   Wifi,
 } from "lucide-react";
@@ -20,7 +18,6 @@ import type {
 import { monitoringClient } from "../api/client";
 import {
   fmtBps,
-  fmtBytes,
   fmtRelativeTime,
   fmtUptime,
   rsrpQuality,
@@ -31,7 +28,7 @@ import { Card, MetricTile, ProgressBar, SectionHeader, StatusPill, type Tone } f
 interface OverviewViewProps {
   data: GetOverviewResponse;
   onRefresh: () => Promise<void>;
-  onNavigate: (tab: "overview" | "network" | "devices" | "system") => void;
+  onNavigate: (tab: "overview" | "network" | "devices") => void;
 }
 
 const PROBE_LABELS: Record<string, string> = {
@@ -54,8 +51,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const cellular = data.cellular;
   const deco = data.deco;
   const netHealth = data.networkHealth;
-  const host = data.host;
-  const storage = data.storage;
 
   const overallTone: Tone =
     health?.overallStatus === "healthy"
@@ -67,7 +62,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
   const handleRunSpeedtest = async () => {
     if (runningTest) return;
     setRunningTest(true);
-    setTestNotice("Running native Ookla speedtest on joshuatree (15–30s)…");
+    setTestNotice("Running native Ookla speedtest (15–30s)…");
     try {
       const resp = await monitoringClient.triggerSpeedtest({});
       if (resp.result) {
@@ -91,18 +86,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
   const rsrpInfo = rsrpQuality(cellular?.rsrpDbm ?? -140);
   const sinrInfo = sinrQuality(cellular?.sinrDb ?? -10);
-
-  const ssdUsedPct =
-    host && host.ssdTotalBytes > 0
-      ? ((host.ssdTotalBytes - host.ssdAvailBytes) / host.ssdTotalBytes) * 100
-      : 0;
-  const lacieUsedPct =
-    host && host.lacieTotalBytes > 0
-      ? ((host.lacieTotalBytes - host.lacieAvailBytes) / host.lacieTotalBytes) * 100
-      : 0;
-
-  const servicesUp = storage?.services.filter((s) => s.up).length ?? 0;
-  const servicesTotal = storage?.services.length ?? 0;
 
   return (
     <div className="space-y-4">
@@ -134,7 +117,7 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
                     : "Attention Required"}
               </div>
               <div className="text-xs text-slate-400">
-                Home 5G, Deco BE63 Mesh &amp; joshuatree
+                AT&amp;T 5G Air &amp; Deco BE63 Mesh
               </div>
             </div>
           </div>
@@ -150,8 +133,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
           <StatusPill label="Internet" tone={health?.internetOk ? "emerald" : "rose"} dot />
           <StatusPill label="5G Air" tone={health?.cellularOk ? "emerald" : "rose"} dot />
           <StatusPill label="Mesh" tone={health?.meshOk ? "emerald" : "amber"} dot />
-          <StatusPill label="Host" tone={health?.hostOk ? "emerald" : "amber"} dot />
-          <StatusPill label="Storage" tone={health?.storageOk ? "emerald" : "rose"} dot />
         </div>
 
         {health && health.alerts.length > 0 && (
@@ -393,67 +374,6 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
             ))}
           </div>
         )}
-      </Card>
-
-      {/* joshuatree Host & Storage Quick View */}
-      <Card>
-        <SectionHeader
-          icon={<HardDrive className="h-4 w-4" />}
-          title={`Host · ${host?.hostname || "joshuatree"}`}
-          right={
-            <button
-              onClick={() => onNavigate("system")}
-              className="text-xs font-medium text-sky-400"
-            >
-              Infra →
-            </button>
-          }
-        />
-
-        <div className="grid grid-cols-3 gap-2">
-          <MetricTile
-            label="CPU"
-            value={`${(host?.cpuPercent ?? 0).toFixed(0)}%`}
-            sub={`Load ${(host?.load1m ?? 0).toFixed(1)}`}
-          />
-          <MetricTile
-            label="RAM"
-            value={`${(host?.memoryPercent ?? 0).toFixed(0)}%`}
-            sub={fmtBytes(host?.memoryTotalBytes ?? 0)}
-          />
-          <MetricTile
-            label="Services"
-            value={`${servicesUp}/${servicesTotal}`}
-            sub={storage?.minioHealthy ? "MinIO OK" : "MinIO Alert"}
-            valueClassName={
-              servicesUp === servicesTotal && servicesTotal > 0
-                ? "text-emerald-300"
-                : "text-amber-300"
-            }
-          />
-        </div>
-
-        <div className="mt-3 space-y-2.5">
-          <ProgressBar
-            label="Internal SSD"
-            percent={ssdUsedPct}
-            rightText={`${fmtBytes(host?.ssdAvailBytes ?? 0)} free`}
-          />
-          <ProgressBar
-            label="LaCie 4TB (Thanos/MinIO)"
-            percent={lacieUsedPct}
-            rightText={`${fmtBytes(host?.lacieAvailBytes ?? 0)} free`}
-            tone="emerald"
-          />
-        </div>
-
-        <div className="mt-3 flex items-center justify-between text-xs text-slate-400">
-          <span className="inline-flex items-center gap-1">
-            <Router className="h-3.5 w-3.5 text-slate-500" />
-            Thanos bucket: {fmtBytes(storage?.bucketBytes ?? 0)} ({Number(storage?.bucketObjects ?? 0).toLocaleString()} objs)
-          </span>
-          <span>Uptime {fmtUptime(host?.uptimeSeconds ?? 0)}</span>
-        </div>
       </Card>
     </div>
   );

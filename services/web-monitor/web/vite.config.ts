@@ -48,6 +48,7 @@ function bazelTailwindSources(): Plugin {
 }
 
 export default defineConfig({
+  base: "./",
   plugins: [bazelTailwindSources(), react(), tailwindcss()],
   build: {
     outDir: "dist",

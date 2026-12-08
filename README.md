@@ -41,10 +41,7 @@ A full-stack home network observability application built hermetically with Baze
 │       └── web/                 # Mobile-first React + TypeScript + Connect-ES UI
 ├── charts/
 │   └── att-air-stats/           # Generic Kubernetes Helm chart (collector + web-monitor)
-├── grafana/
-│   └── dashboards/              # Reference Internet Grafana dashboard JSON
-├── publish.sh                   # Tests, builds & pushes OCI images + OCI Helm chart to GHCR
-└── docker-compose.yml           # Local all-in-one Docker Compose stack for development
+└── publish.sh                   # Tests, builds & pushes OCI images + OCI Helm chart to GHCR
 ```
 
 ---

@@ -63,7 +63,7 @@ spec:
     - name: http
       port: {{ .Values.webMonitor.port }}
       targetPort: http
-{{- if not .Values.webMonitor.ingress.enabled }}
+{{- if and (not .Values.webMonitor.ingress.enabled) (ne .Values.webMonitor.serviceType "ClusterIP") }}
 ---
 apiVersion: v1
 kind: Service

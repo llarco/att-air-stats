@@ -2,12 +2,12 @@ use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use monitoring_proto::monitoring::v1::{
-    BackhaulLink, BandCount, CellularSnapshot, ClientFlap, CollectorStatus, ConnectedClient,
-    DataPoint, DecoSnapshot, GetClientHistoryRequest, GetClientHistoryResponse, GetClientsRequest,
+    BackhaulLink, BandCount, CellularSnapshot, ClientFlap, ConnectedClient, DataPoint,
+    DecoSnapshot, GetClientHistoryRequest, GetClientHistoryResponse, GetClientsRequest,
     GetClientsResponse, GetOverviewRequest, GetOverviewResponse, GetTimeSeriesRequest,
-    GetTimeSeriesResponse, HealthSummary, HostSnapshot, MeshNode, MetricSeries,
-    NetworkHealthSnapshot, ProbeStatus, SeriesCategory, ServiceTarget, SpeedtestSnapshot,
-    StorageSnapshot, TimeRange, TriggerSpeedtestRequest, TriggerSpeedtestResponse,
+    GetTimeSeriesResponse, HealthSummary, MeshNode, MetricSeries, NetworkHealthSnapshot,
+    ProbeStatus, SeriesCategory, SpeedtestSnapshot, TimeRange, TriggerSpeedtestRequest,
+    TriggerSpeedtestResponse,
 };
 use serde::Deserialize;
 
@@ -56,16 +56,14 @@ impl MonitoringServiceImpl {
             .unwrap_or_default()
             .as_secs() as i64;
 
-        let (speedtest, cellular, deco, network_health, host, storage) = tokio::join!(
+        let (speedtest, cellular, deco, network_health) = tokio::join!(
             self.fetch_speedtest(),
             self.fetch_cellular(),
             self.fetch_deco(),
             self.fetch_network_health(),
-            self.fetch_host(),
-            self.fetch_storage(),
         );
 
-        let health = compute_health(&cellular, &deco, &network_health, &host, &storage);
+        let health = compute_health(&cellular, &deco, &network_health);
 
         Ok(GetOverviewResponse {
             timestamp_unix: now,
@@ -74,8 +72,8 @@ impl MonitoringServiceImpl {
             cellular: Some(cellular),
             deco: Some(deco),
             network_health: Some(network_health),
-            host: Some(host),
-            storage: Some(storage),
+            host: None,
+            storage: None,
         })
     }
 
@@ -454,246 +452,6 @@ impl MonitoringServiceImpl {
             wan_warnings_per_min: wan_pm,
             top_disconnects_1h: map_flaps(top_disc),
             top_band_switches_1h: map_flaps(top_band),
-        }
-    }
-
-    async fn fetch_host(&self) -> HostSnapshot {
-        let (
-            cpu,
-            mem_pct,
-            mem_active,
-            mem_wired,
-            mem_comp,
-            mem_swap,
-            mem_total,
-            load1,
-            load5,
-            load15,
-            ssd_avail,
-            ssd_total,
-            lacie_avail,
-            lacie_total,
-            uptime,
-            net_rx,
-            net_tx,
-        ) = tokio::join!(
-            self.thanos.query_scalar(
-                r#"(1 - avg(rate(node_cpu_seconds_total{job="macos-host",mode="idle"}[1m]))) * 100"#
-            ),
-            self.thanos.query_scalar(
-                r#"((node_memory_active_bytes{job="macos-host"} + node_memory_wired_bytes{job="macos-host"} + node_memory_compressed_bytes{job="macos-host"}) / node_memory_total_bytes{job="macos-host"}) * 100"#
-            ),
-            self.thanos.query_scalar(r#"node_memory_active_bytes{job="macos-host"}"#),
-            self.thanos.query_scalar(r#"node_memory_wired_bytes{job="macos-host"}"#),
-            self.thanos.query_scalar(r#"node_memory_compressed_bytes{job="macos-host"}"#),
-            self.thanos.query_scalar(r#"node_memory_swap_used_bytes{job="macos-host"}"#),
-            self.thanos.query_scalar(r#"node_memory_total_bytes{job="macos-host"}"#),
-            self.thanos.query_scalar(r#"node_load1{job="macos-host"}"#),
-            self.thanos.query_scalar(r#"node_load5{job="macos-host"}"#),
-            self.thanos.query_scalar(r#"node_load15{job="macos-host"}"#),
-            self.thanos.query_scalar(r#"node_filesystem_avail_bytes{job="macos-host",mountpoint="/"}"#),
-            self.thanos.query_scalar(r#"node_filesystem_size_bytes{job="macos-host",mountpoint="/"}"#),
-            self.thanos.query_scalar(r#"node_filesystem_avail_bytes{job="macos-host",mountpoint="/Volumes/LaCie"}"#),
-            self.thanos.query_scalar(r#"node_filesystem_size_bytes{job="macos-host",mountpoint="/Volumes/LaCie"}"#),
-            self.thanos.query_scalar(r#"time() - node_boot_time_seconds{job="macos-host"}"#),
-            self.thanos.query_scalar(r#"sum(rate(node_network_receive_bytes_total{job="macos-host",device=~"en0|en1"}[1m])) * 8"#),
-            self.thanos.query_scalar(r#"sum(rate(node_network_transmit_bytes_total{job="macos-host",device=~"en0|en1"}[1m])) * 8"#),
-        );
-
-        HostSnapshot {
-            hostname: "joshuatree".to_string(),
-            cpu_percent: cpu,
-            memory_percent: mem_pct,
-            memory_active_bytes: mem_active,
-            memory_wired_bytes: mem_wired,
-            memory_compressed_bytes: mem_comp,
-            memory_swap_used_bytes: mem_swap,
-            memory_total_bytes: mem_total,
-            load_1m: load1,
-            load_5m: load5,
-            load_15m: load15,
-            ssd_avail_bytes: ssd_avail,
-            ssd_total_bytes: ssd_total,
-            lacie_avail_bytes: lacie_avail,
-            lacie_total_bytes: lacie_total,
-            uptime_seconds: uptime,
-            net_rx_bps: net_rx,
-            net_tx_bps: net_tx,
-        }
-    }
-
-    async fn fetch_storage(&self) -> StorageSnapshot {
-        let (
-            minio_health,
-            minio_drives,
-            bucket_bytes,
-            bucket_objs,
-            store_blocks,
-            compactor_halted,
-            thanos_qps,
-            minio_qps,
-            minio_err_qps,
-            minio_in,
-            minio_out,
-            prom_series,
-            prom_samples,
-        ) = tokio::join!(
-            self.thanos.query_scalar("minio_cluster_health_status"),
-            self.thanos.query_scalar("minio_cluster_drive_online_total"),
-            self.thanos
-                .query_scalar(r#"minio_bucket_usage_total_bytes{bucket="thanos"}"#),
-            self.thanos
-                .query_scalar(r#"minio_bucket_usage_object_total{bucket="thanos"}"#),
-            self.thanos.query_scalar("thanos_bucket_store_blocks_loaded"),
-            self.thanos.query_scalar("thanos_compact_halted"),
-            self.thanos.query_scalar(
-                r#"(sum(rate(http_requests_total{job="thanos",instance="thanos-query:9090"}[1m])) or vector(0)) + (sum(rate(grpc_server_handled_total{job="thanos",instance="thanos-query:9090",grpc_service="thanos.Query"}[1m])) or vector(0))"#
-            ),
-            self.thanos.query_scalar("sum(rate(minio_s3_requests_total[1m]))"),
-            self.thanos.query_scalar(
-                "sum(rate(minio_s3_requests_errors_total[1m])) + sum(rate(minio_s3_requests_4xx_errors_total[1m]))"
-            ),
-            self.thanos.query_scalar("sum(rate(minio_s3_traffic_received_bytes[1m]))"),
-            self.thanos.query_scalar("sum(rate(minio_s3_traffic_sent_bytes[1m]))"),
-            self.thanos.query_scalar("prometheus_tsdb_head_series"),
-            self.thanos
-                .query_scalar("sum(rate(prometheus_tsdb_head_samples_appended_total[1m]))"),
-        );
-
-        let (up_res, rss_res, otel_rss, otel_cpu, cpu_res, deco_upnp, deco_web, att_ok, st_ok) = tokio::join!(
-            self.thanos.query_instant("up"),
-            self.thanos.query_instant("process_resident_memory_bytes"),
-            self.thanos.query_scalar("otelcol_process_memory_rss"),
-            self.thanos.query_scalar("rate(otelcol_process_cpu_seconds[1m])"),
-            self.thanos.query_instant("rate(process_cpu_seconds_total[1m])"),
-            self.thanos.query_scalar("deco_scrape_success"),
-            self.thanos.query_scalar("deco_web_scrape_success"),
-            self.thanos.query_scalar("att_broadband_scrape_success"),
-            self.thanos.query_scalar("speedtest_run_success"),
-        );
-
-        let mut rss_map: HashMap<(String, String), f64> = HashMap::new();
-        for s in rss_res.unwrap_or_default() {
-            rss_map.insert(
-                (
-                    s.metric.get("job").cloned().unwrap_or_default(),
-                    s.metric.get("instance").cloned().unwrap_or_default(),
-                ),
-                s.value,
-            );
-        }
-        let mut cpu_map: HashMap<(String, String), f64> = HashMap::new();
-        for s in cpu_res.unwrap_or_default() {
-            cpu_map.insert(
-                (
-                    s.metric.get("job").cloned().unwrap_or_default(),
-                    s.metric.get("instance").cloned().unwrap_or_default(),
-                ),
-                s.value,
-            );
-        }
-
-        let mut minio_seen = false;
-        let mut minio_all_up = true;
-        let mut raw_services: Vec<(u8, ServiceTarget)> = Vec::new();
-
-        for s in up_res.unwrap_or_default() {
-            let job = s.metric.get("job").cloned().unwrap_or_default();
-            let inst = s.metric.get("instance").cloned().unwrap_or_default();
-            let is_up = s.value >= 0.5;
-
-            // Consolidate minio-cluster, minio-node, and minio-bucket scrapes into one MinIO service.
-            if job.starts_with("minio-") {
-                minio_seen = true;
-                if !is_up {
-                    minio_all_up = false;
-                }
-                continue;
-            }
-
-            let mem = if job == "otel-collector" {
-                otel_rss
-            } else {
-                rss_map.get(&(job.clone(), inst.clone())).copied().unwrap_or(0.0)
-            };
-            let cpu = if job == "otel-collector" {
-                otel_cpu
-            } else {
-                cpu_map.get(&(job.clone(), inst.clone())).copied().unwrap_or(0.0)
-            };
-
-            let (order, display_name, category, description, clean_inst) =
-                describe_service(&job, &inst);
-
-            raw_services.push((
-                order,
-                ServiceTarget {
-                    job,
-                    instance: clean_inst,
-                    up: is_up,
-                    memory_bytes: mem,
-                    cpu_cores: cpu,
-                    display_name,
-                    category,
-                    description,
-                },
-            ));
-        }
-
-        if minio_seen {
-            raw_services.push((
-                90,
-                ServiceTarget {
-                    job: "minio".to_string(),
-                    instance: "joshuatree:9000".to_string(),
-                    up: minio_all_up,
-                    memory_bytes: 0.0,
-                    cpu_cores: 0.0,
-                    display_name: "MinIO".to_string(),
-                    category: "Host & Storage".to_string(),
-                    description: "S3 object storage on LaCie".to_string(),
-                },
-            ));
-        }
-
-        raw_services.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.display_name.cmp(&b.1.display_name)));
-        let services: Vec<ServiceTarget> = raw_services.into_iter().map(|(_, s)| s).collect();
-
-        let collectors = vec![
-            CollectorStatus {
-                name: "Deco UPnP".to_string(),
-                ok: deco_upnp >= 0.5,
-            },
-            CollectorStatus {
-                name: "Deco Web API".to_string(),
-                ok: deco_web >= 0.5,
-            },
-            CollectorStatus {
-                name: "AT&T Gateway".to_string(),
-                ok: att_ok >= 0.5,
-            },
-            CollectorStatus {
-                name: "Speedtest".to_string(),
-                ok: st_ok >= 0.5,
-            },
-        ];
-
-        StorageSnapshot {
-            minio_healthy: minio_health >= 0.5,
-            minio_drives_online: minio_drives.round() as i32,
-            bucket_bytes,
-            bucket_objects: bucket_objs.round() as i64,
-            thanos_store_blocks: store_blocks.round() as i32,
-            compactor_halted: compactor_halted >= 0.5,
-            thanos_query_qps: thanos_qps,
-            minio_s3_qps: minio_qps,
-            minio_error_qps: minio_err_qps,
-            minio_in_bps: minio_in,
-            minio_out_bps: minio_out,
-            prometheus_head_series: prom_series,
-            prometheus_samples_per_sec: prom_samples,
-            services,
-            collectors,
         }
     }
 
@@ -1450,103 +1208,6 @@ impl MonitoringServiceImpl {
     }
 }
 
-fn describe_service(job: &str, instance: &str) -> (u8, String, String, String, String) {
-    match job {
-        "web-monitor" => (
-            10,
-            "Web Monitor".to_string(),
-            "Applications".to_string(),
-            "Rust ConnectRPC + React UI".to_string(),
-            instance.to_string(),
-        ),
-        "collector" => (
-            11,
-            "Metrics Collector".to_string(),
-            "Applications".to_string(),
-            "AT&T, Deco & Speedtest scraper".to_string(),
-            instance.to_string(),
-        ),
-        "grafana" => (
-            12,
-            "Grafana".to_string(),
-            "Applications".to_string(),
-            "Dashboards & visual telemetry".to_string(),
-            instance.to_string(),
-        ),
-        "otel-collector" => (
-            20,
-            "OTel Collector".to_string(),
-            "Metrics & Thanos".to_string(),
-            "OTLP metrics pipeline".to_string(),
-            instance.to_string(),
-        ),
-        "prometheus" => (
-            21,
-            "Prometheus".to_string(),
-            "Metrics & Thanos".to_string(),
-            "7-day local TSDB".to_string(),
-            "prometheus:9090".to_string(),
-        ),
-        "thanos" => {
-            if instance.starts_with("thanos-query") {
-                (
-                    30,
-                    "Thanos Query".to_string(),
-                    "Metrics & Thanos".to_string(),
-                    "Unified PromQL engine".to_string(),
-                    instance.to_string(),
-                )
-            } else if instance.starts_with("thanos-sidecar") {
-                (
-                    31,
-                    "Thanos Sidecar".to_string(),
-                    "Metrics & Thanos".to_string(),
-                    "TSDB block uploader".to_string(),
-                    instance.to_string(),
-                )
-            } else if instance.starts_with("thanos-store") {
-                (
-                    32,
-                    "Thanos Store".to_string(),
-                    "Metrics & Thanos".to_string(),
-                    "Historical S3 block reader".to_string(),
-                    instance.to_string(),
-                )
-            } else if instance.starts_with("thanos-compactor") {
-                (
-                    33,
-                    "Thanos Compactor".to_string(),
-                    "Metrics & Thanos".to_string(),
-                    "5m & 1h downsampler".to_string(),
-                    instance.to_string(),
-                )
-            } else {
-                (
-                    39,
-                    format!("Thanos ({instance})"),
-                    "Metrics & Thanos".to_string(),
-                    "Thanos component".to_string(),
-                    instance.to_string(),
-                )
-            }
-        }
-        "macos-host" => (
-            91,
-            "macOS Node Exporter".to_string(),
-            "Host & Storage".to_string(),
-            "joshuatree CPU, RAM & disk metrics".to_string(),
-            "joshuatree:9100".to_string(),
-        ),
-        _ => (
-            99,
-            job.to_string(),
-            "Other".to_string(),
-            String::new(),
-            instance.to_string(),
-        ),
-    }
-}
-
 fn mac_band_key(s: &InstantSample) -> (String, String) {
     (
         s.metric.get("mac").cloned().unwrap_or_default(),
@@ -1558,8 +1219,6 @@ fn compute_health(
     cellular: &CellularSnapshot,
     deco: &DecoSnapshot,
     net: &NetworkHealthSnapshot,
-    host: &HostSnapshot,
-    storage: &StorageSnapshot,
 ) -> HealthSummary {
     let mut alerts = Vec::new();
 
@@ -1592,38 +1251,9 @@ fn compute_health(
         ));
     }
 
-    let ssd_gb = host.ssd_avail_bytes / 1_000_000_000.0;
-    let host_ok = host.cpu_percent < 90.0 && host.memory_percent < 92.0 && ssd_gb > 10.0;
-    if host.ssd_total_bytes > 0.0 && ssd_gb <= 10.0 {
-        alerts.push(format!("joshuatree SSD low ({:.1} GB free)", ssd_gb));
-    }
-
-    let down_services: Vec<&str> = storage
-        .services
-        .iter()
-        .filter(|s| !s.up)
-        .map(|s| {
-            if s.display_name.is_empty() {
-                s.job.as_str()
-            } else {
-                s.display_name.as_str()
-            }
-        })
-        .collect();
-    let storage_ok = storage.minio_healthy && !storage.compactor_halted && down_services.is_empty();
-    if !storage.minio_healthy {
-        alerts.push("MinIO cluster unhealthy".to_string());
-    }
-    if storage.compactor_halted {
-        alerts.push("Thanos Compactor halted".to_string());
-    }
-    if !down_services.is_empty() {
-        alerts.push(format!("Services down: {}", down_services.join(", ")));
-    }
-
     let overall_status = if !internet_ok || !cellular.broadband_up {
         "critical"
-    } else if !alerts.is_empty() || !cellular_ok || !mesh_ok || !host_ok || !storage_ok {
+    } else if !alerts.is_empty() || !cellular_ok || !mesh_ok {
         "degraded"
     } else {
         "healthy"
@@ -1635,8 +1265,8 @@ fn compute_health(
         internet_ok,
         cellular_ok,
         mesh_ok,
-        host_ok,
-        storage_ok,
+        host_ok: true,
+        storage_ok: true,
         alerts,
     }
 }

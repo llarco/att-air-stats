@@ -1,10 +1,9 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Activity,
-  ExternalLink,
+  ArrowLeft,
   Gauge,
   RefreshCw,
-  Server,
   Wifi,
 } from "lucide-react";
 import type { GetOverviewResponse } from "./gen/monitoring/v1/monitoring_pb";
@@ -14,15 +13,13 @@ import { ErrorBanner } from "./components/UI";
 import { OverviewView } from "./views/OverviewView";
 import { NetworkView } from "./views/NetworkView";
 import { DevicesView } from "./views/DevicesView";
-import { SystemView } from "./views/SystemView";
 
-type TabId = "overview" | "network" | "devices" | "system";
+type TabId = "overview" | "network" | "devices";
 
 const TABS: { id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "overview", label: "Overview", icon: Gauge },
   { id: "network", label: "Network", icon: Activity },
   { id: "devices", label: "Devices", icon: Wifi },
-  { id: "system", label: "System", icon: Server },
 ];
 
 export const App: React.FC = () => {
@@ -32,6 +29,11 @@ export const App: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [autoRefresh, setAutoRefresh] = useState(true);
+
+  const isSubpath =
+    typeof window !== "undefined" &&
+    window.location.pathname !== "/" &&
+    window.location.pathname !== "";
 
   const fetchOverview = useCallback(async (isManual = false) => {
     if (isManual) setRefreshing(true);
@@ -75,21 +77,25 @@ export const App: React.FC = () => {
           ? "bg-rose-500 shadow-[0_0_8px_#f43f5e]"
           : "bg-slate-500";
 
-  const grafanaUrl =
-    typeof window !== "undefined"
-      ? `${window.location.protocol}//${window.location.hostname}:3000`
-      : "http://localhost:3000";
-
   return (
     <div className="min-h-dvh bg-[#090d16] text-slate-100">
       {/* Sticky Glass Header */}
       <header className="safe-top sticky top-0 z-30 border-b border-slate-800/80 bg-[#090d16]/85 backdrop-blur-xl">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 pb-3">
           <div className="flex items-center gap-2.5">
+            {isSubpath && (
+              <a
+                href="/"
+                title="Back to Home"
+                className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-800 bg-slate-900/80 text-slate-300 transition hover:border-sky-500/50 hover:text-sky-300 active:scale-95"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </a>
+            )}
             <span className={`h-2.5 w-2.5 rounded-full ${dotClass}`} />
             <div>
               <h1 className="text-base font-bold tracking-tight text-slate-50">
-                Home Monitor
+                Home Network
               </h1>
               <p className="text-[11px] text-slate-400">
                 {overview
@@ -138,16 +144,6 @@ export const App: React.FC = () => {
             >
               <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin text-sky-400" : ""}`} />
             </button>
-
-            <a
-              href={grafanaUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="hidden items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/80 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 hover:border-slate-700 sm:inline-flex"
-            >
-              Grafana
-              <ExternalLink className="h-3 w-3" />
-            </a>
           </div>
         </div>
       </header>
@@ -180,14 +176,13 @@ export const App: React.FC = () => {
             )}
             {tab === "network" && <NetworkView overview={overview} />}
             {tab === "devices" && <DevicesView overview={overview} />}
-            {tab === "system" && <SystemView overview={overview} />}
           </>
         )}
       </main>
 
       {/* Mobile Bottom Tab Bar (iPhone safe-area friendly) */}
       <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-slate-800/90 bg-[#0b101d]/90 backdrop-blur-xl md:hidden">
-        <div className="mx-auto grid max-w-lg grid-cols-4 px-2 pt-2">
+        <div className="mx-auto grid max-w-lg grid-cols-3 px-2 pt-2">
           {TABS.map(({ id, label, icon: Icon }) => {
             const active = tab === id;
             return (
